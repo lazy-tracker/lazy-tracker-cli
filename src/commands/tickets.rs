@@ -538,7 +538,7 @@ fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
         )?,
         _ => Vec::new(),
     };
-    if let (true, Some(ticket)) = (changes_tags, &current) {
+    if changes_tags && let Some(ticket) = &current {
         let tag_ids = with_spinner(ctx, "Resolving tags...", "Failed to resolve tags", || {
             ticket_tag_ids(ctx, ticket, &args)
         })?;
@@ -547,8 +547,10 @@ fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
         }
     }
 
-    if request.is_none() && assignee_ids.is_empty() {
-        let ticket = current.unwrap_or_default();
+    if request.is_none()
+        && assignee_ids.is_empty()
+        && let Some(ticket) = current
+    {
         ctx.ui.succeed_spinner("Ticket already up to date");
         print_json(&json!({ "ticket": Directory::default().annotated(ctx, ticket) }));
         return Ok(());
