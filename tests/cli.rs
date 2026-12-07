@@ -1544,12 +1544,16 @@ fn completions_rejects_an_unknown_shell_with_exit_code_2() {
     assert_eq!(out.code, Some(2));
 }
 
+fn ticket_path() -> String {
+    format!("/api/v1/tickets/{TICKET_ID}")
+}
+
 fn ticket_with_tags(tag_ids: &str) -> String {
     format!(r#"{{"id":"{TICKET_ID}","team_key":"core","project_key":"web","tag_ids":{tag_ids}}}"#)
 }
 
 fn tags_update_server(tag_ids: &str) -> MockServer {
-    let path = format!("/api/v1/tickets/{TICKET_ID}");
+    let path = ticket_path();
     MockServer::start(vec![
         Route::new("GET", &path).json(&ticket_with_tags(tag_ids)),
         Route::new("GET", TAGS_PATH).json(TAGS_BODY),
@@ -1613,10 +1617,7 @@ fn tickets_update_tag_and_remove_tag_go_in_one_put_with_other_fields() {
         "bug",
     ])
     .assert_success();
-    assert_eq!(
-        server.count("PUT", &format!("/api/v1/tickets/{TICKET_ID}")),
-        1
-    );
+    assert_eq!(server.count("PUT", &ticket_path()), 1);
     assert_eq!(
         put_body(&server),
         json!({"title": "New", "tag_ids": ["id-ui"]})
@@ -1641,10 +1642,7 @@ fn tickets_update_tag_already_attached_sends_no_put_and_prints_the_ticket() {
 
     let out = env.run(&["tickets", "update", TICKET_ID, "--tag", "bug"]);
     out.assert_success();
-    assert_eq!(
-        server.count("PUT", &format!("/api/v1/tickets/{TICKET_ID}")),
-        0
-    );
+    assert_eq!(server.count("PUT", &ticket_path()), 0);
     assert_eq!(out.json()["ticket"]["tagIds"], json!(["id-bug"]));
 }
 
@@ -1655,10 +1653,7 @@ fn tickets_update_remove_tag_not_attached_sends_no_put() {
 
     env.run(&["tickets", "update", TICKET_ID, "--remove-tag", "frontend"])
         .assert_success();
-    assert_eq!(
-        server.count("PUT", &format!("/api/v1/tickets/{TICKET_ID}")),
-        0
-    );
+    assert_eq!(server.count("PUT", &ticket_path()), 0);
 }
 
 #[test]
@@ -1696,10 +1691,7 @@ fn tickets_update_with_a_name_and_the_id_of_one_tag_in_both_options_is_refused()
     ]);
     assert_eq!(out.code, Some(1));
     assert!(out.stderr.contains("both resolve to the tag id-bug"));
-    assert_eq!(
-        server.count("PUT", &format!("/api/v1/tickets/{TICKET_ID}")),
-        0
-    );
+    assert_eq!(server.count("PUT", &ticket_path()), 0);
 }
 
 #[test]
@@ -1723,7 +1715,7 @@ fn tickets_update_with_an_unknown_tag_changes_nothing() {
 
 #[test]
 fn tickets_update_resolves_tags_in_the_tickets_own_project() {
-    let path = format!("/api/v1/tickets/{TICKET_ID}");
+    let path = ticket_path();
     let server = MockServer::start(vec![
         Route::new("GET", &path).json(&format!(
             r#"{{"id":"{TICKET_ID}","team_key":"ops","project_key":"api","tag_ids":[]}}"#
@@ -1747,7 +1739,7 @@ fn tickets_update_resolves_tags_in_the_tickets_own_project() {
 
 #[test]
 fn tickets_update_by_number_with_tags_and_assignee_fetches_the_ticket_once() {
-    let path = format!("/api/v1/tickets/{TICKET_ID}");
+    let path = ticket_path();
     let server = MockServer::start(vec![
         Route::new("GET", "/api/v1/teams/core/projects/web/tickets/by-number/7").json(&format!(
             r#"{{"id":"{TICKET_ID}","team_key":"core","project_key":"web","tag_ids":[]}}"#
