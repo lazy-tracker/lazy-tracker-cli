@@ -431,25 +431,85 @@ fn lookup_number(ctx: &Context, target: &TicketTarget) -> Result<(Value, TeamPro
     Ok((ticket, scope))
 }
 
-/// Names are looked up in the ticket's own project: a UUID may point outside
-/// the project the options or project file would pick.
-fn ticket_assignees(ctx: &Context, ticket: &Value, raw: &str) -> Result<Vec<String>, CliError> {
+fn ticket_scope(ticket: &Value) -> Result<(String, String), CliError> {
     let (team, project) = (text(ticket, "teamKey"), text(ticket, "projectKey"));
     if team.is_empty() || project.is_empty() {
         return Err(CliError::usage(
             "The server returned a ticket without its team or project",
         ));
     }
+    Ok((team, project))
+}
+
+/// Names are looked up in the ticket's own project: a UUID may point outside
+/// the project the options or project file would pick.
+fn ticket_assignees(ctx: &Context, ticket: &Value, raw: &str) -> Result<Vec<String>, CliError> {
+    let (team, project) = ticket_scope(ticket)?;
     resolve_assignees(ctx, raw, &team, &project)
 }
 
+fn reject_tag_in_both_flags(args: &TicketsUpdateArgs) -> Result<(), CliError> {
+    match args.tags.iter().find(|t| args.remove_tags.contains(t)) {
+        Some(tag) => Err(CliError::usage(format!(
+            "Tag {} is given to both --tag and --remove-tag",
+            style::strip_controls(tag)
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn apply_tag_changes(current: &[String], add: &[String], remove: &[String]) -> Option<Vec<String>> {
+    let mut next: Vec<String> = current
+        .iter()
+        .filter(|id| !remove.contains(id))
+        .cloned()
+        .collect();
+    for id in add {
+        if !next.contains(id) {
+            next.push(id.clone());
+        }
+    }
+    (next != current).then_some(next)
+}
+
+/// Tags are looked up in the ticket's own project for the same reason as assignees.
+fn ticket_tag_ids(
+    ctx: &Context,
+    ticket: &Value,
+    args: &TicketsUpdateArgs,
+) -> Result<Option<Vec<String>>, CliError> {
+    let (team, project) = ticket_scope(ticket)?;
+    let current: Vec<String> = ticket
+        .get("tagIds")
+        .and_then(Value::as_array)
+        .and_then(|ids| {
+            ids.iter()
+                .map(|id| id.as_str().map(str::to_owned))
+                .collect()
+        })
+        .ok_or_else(|| CliError::usage("The server returned a ticket without its tags"))?;
+
+    let tags = endpoints::tags(ctx, &team, &project)?;
+    let add = tag_ref::match_tag_ids(&tags, &args.tags)?;
+    let remove = tag_ref::match_tag_ids(&tags, &args.remove_tags)?;
+    if let Some(id) = add.iter().find(|id| remove.contains(id)) {
+        return Err(CliError::usage(format!(
+            "--tag and --remove-tag both resolve to the tag {}",
+            style::strip_controls(id)
+        )));
+    }
+    Ok(apply_tag_changes(&current, &add, &remove))
+}
+
 fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
-    let request = build_update(&args)?;
-    if request.is_none() && args.assignee.is_none() {
+    let mut request = build_update(&args)?;
+    let changes_tags = !args.tags.is_empty() || !args.remove_tags.is_empty();
+    if request.is_none() && args.assignee.is_none() && !changes_tags {
         return Err(CliError::usage(
             "No changes specified. Use --help to see available options.",
         ));
     }
+    reject_tag_in_both_flags(&args)?;
 
     let (ticket_id, found) = if is_ticket_number(&args.target.ticket) {
         let ticket = lookup_number(ctx, &args.target)?.0;
@@ -458,21 +518,41 @@ fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
         (args.target.ticket.clone(), None)
     };
 
-    let assignee_ids = match &args.assignee {
-        Some(raw) => with_spinner(
+    let current = match found {
+        Some(ticket) => Some(ticket),
+        None if args.assignee.is_some() || changes_tags => Some(with_spinner(
+            ctx,
+            "Fetching ticket...",
+            "Failed to fetch ticket",
+            || endpoints::ticket(ctx, &ticket_id),
+        )?),
+        None => None,
+    };
+
+    let assignee_ids = match (&args.assignee, &current) {
+        (Some(raw), Some(ticket)) => with_spinner(
             ctx,
             "Resolving assignees...",
             "Failed to resolve assignees",
-            || {
-                let ticket = match found {
-                    Some(ticket) => ticket,
-                    None => endpoints::ticket(ctx, &ticket_id)?,
-                };
-                ticket_assignees(ctx, &ticket, raw)
-            },
+            || ticket_assignees(ctx, ticket, raw),
         )?,
-        None => Vec::new(),
+        _ => Vec::new(),
     };
+    if let (true, Some(ticket)) = (changes_tags, &current) {
+        let tag_ids = with_spinner(ctx, "Resolving tags...", "Failed to resolve tags", || {
+            ticket_tag_ids(ctx, ticket, &args)
+        })?;
+        if let Some(tag_ids) = tag_ids {
+            request.get_or_insert_default().tag_ids = Some(tag_ids);
+        }
+    }
+
+    if request.is_none() && assignee_ids.is_empty() {
+        let ticket = current.unwrap_or_default();
+        ctx.ui.succeed_spinner("Ticket already up to date");
+        print_json(&json!({ "ticket": Directory::default().annotated(ctx, ticket) }));
+        return Ok(());
+    }
 
     let ticket = with_spinner(ctx, "Updating ticket...", "Failed to update ticket", || {
         let updated = request
@@ -579,6 +659,8 @@ mod tests {
             point: point.map(str::to_owned),
             release_date: release_date.map(str::to_owned),
             assignee: None,
+            tags: Vec::new(),
+            remove_tags: Vec::new(),
         }
     }
 
@@ -620,6 +702,25 @@ mod tests {
     #[test]
     fn update_without_any_change_is_rejected() {
         assert!(build_update(&update_args(None, None)).unwrap().is_none());
+    }
+
+    #[test]
+    fn tag_changes_keep_order_and_ignore_no_ops() {
+        let ids = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        let current = ids(&["a", "b"]);
+
+        assert_eq!(
+            apply_tag_changes(&current, &ids(&["c", "a"]), &ids(&["b"])),
+            Some(ids(&["a", "c"]))
+        );
+        assert_eq!(
+            apply_tag_changes(&current, &ids(&["a"]), &ids(&["z"])),
+            None
+        );
+        assert_eq!(
+            apply_tag_changes(&current, &[], &ids(&["a", "b"])),
+            Some(Vec::new())
+        );
     }
 
     #[test]
