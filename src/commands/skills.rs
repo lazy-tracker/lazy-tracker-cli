@@ -9,6 +9,7 @@ use crate::output::json::print_stdout;
 use crate::output::prompt::{ask, confirm};
 use crate::skills::agents::{self, ALL, Scope};
 use crate::skills::git_root::find_git_root;
+use crate::skills::remove::{Removed, remove_skill};
 use crate::skills::{SKILL_CONTENT, SKILL_FILE_NAME};
 
 pub fn run(ctx: &Context, command: Option<SkillsCommand>) -> Result<(), CliError> {
@@ -207,18 +208,21 @@ fn uninstall(ctx: &Context, args: &SkillsTargetArgs, force: bool) -> Result<(), 
         return Ok(());
     }
 
-    if !only_skill_file()? {
-        fs::remove_file(&skill_path)?;
-        ctx.ui.success(&format!("Removed {}", skill_path.display()));
-        ctx.ui.warn(&format!(
-            "Directory {} contains other files, kept intact",
-            install_dir.display()
-        ));
-        return Ok(());
+    let no_follow_from = match scope {
+        Scope::Project => find_git_root(&ctx.cwd),
+        _ => None,
+    };
+    match remove_skill(&install_dir, no_follow_from.as_deref())? {
+        Removed::Directory => ctx
+            .ui
+            .success(&format!("Removed {}", install_dir.display())),
+        Removed::FileOnly => {
+            ctx.ui.success(&format!("Removed {}", skill_path.display()));
+            ctx.ui.warn(&format!(
+                "Directory {} contains other files, kept intact",
+                install_dir.display()
+            ));
+        }
     }
-
-    fs::remove_dir_all(&install_dir)?;
-    ctx.ui
-        .success(&format!("Removed {}", install_dir.display()));
     Ok(())
 }
