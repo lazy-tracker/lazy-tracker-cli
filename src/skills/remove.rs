@@ -15,12 +15,12 @@ pub enum Removed {
 /// Removes through directory handles because re-checking the path just before
 /// removing would only narrow the swap window, not close it.
 ///
-/// With `no_follow_from` set, every directory from that root down to
+/// With `no_follow_from` set, every directory below that root down to
 /// `install_dir` is opened with `O_NOFOLLOW`, so a component swapped for a
 /// symlink after the caller's checks fails the open instead of redirecting the
-/// removal. Without it (user and custom scopes, where dotfile managers
-/// symlink directories) symlinks are followed, and a symlinked `install_dir`
-/// is unlinked rather than emptied so its target is left alone.
+/// removal. The root itself and the components above it are followed, so the
+/// root must be trusted. User and custom scopes pass `None` because dotfile
+/// managers symlink directories there.
 pub fn remove_skill(install_dir: &Path, no_follow_from: Option<&Path>) -> io::Result<Removed> {
     let (Some(parent), Some(name)) = (install_dir.parent(), install_dir.file_name()) else {
         return Err(io::Error::other("invalid skill directory"));
