@@ -2,32 +2,41 @@ use std::io;
 use std::os::fd::OwnedFd;
 use std::path::{Component, Path};
 
-use rustix::fs::{AtFlags, Dir, Mode, OFlags, openat, unlinkat};
+use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat, unlinkat};
 
 use crate::skills::SKILL_FILE_NAME;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Removed {
-    /// The skill directory held only the skill file and was removed with it.
     Directory,
-    /// Other files shared the directory, so only the skill file was removed.
     FileOnly,
 }
 
-/// Removes the skill file, and its directory if nothing else is in it,
-/// through directory handles instead of path names.
+/// Removes through directory handles because re-checking the path just before
+/// removing would only narrow the swap window, not close it.
 ///
 /// With `no_follow_from` set, every directory from that root down to
 /// `install_dir` is opened with `O_NOFOLLOW`, so a component swapped for a
-/// symlink after the caller's checks (while the confirmation prompt was
-/// waiting, say) fails the open instead of redirecting the removal. A path
-/// re-check just before `remove_dir_all` would only narrow that window.
+/// symlink after the caller's checks fails the open instead of redirecting the
+/// removal. Without it (user and custom scopes, where dotfile managers
+/// symlink directories) symlinks are followed, and a symlinked `install_dir`
+/// is unlinked rather than emptied so its target is left alone.
 pub fn remove_skill(install_dir: &Path, no_follow_from: Option<&Path>) -> io::Result<Removed> {
     let (Some(parent), Some(name)) = (install_dir.parent(), install_dir.file_name()) else {
         return Err(io::Error::other("invalid skill directory"));
     };
     let parent_fd = open_parent(parent, no_follow_from)?;
-    let dir_fd = open_dir(&parent_fd, name)?;
+    let is_link = no_follow_from.is_none() && is_symlink_at(&parent_fd, name);
+    let dir_fd = if is_link {
+        openat(
+            &parent_fd,
+            name,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?
+    } else {
+        open_dir(&parent_fd, name)?
+    };
 
     let mut only_skill_file = true;
     for entry in Dir::read_from(&dir_fd)? {
@@ -39,20 +48,33 @@ pub fn remove_skill(install_dir: &Path, no_follow_from: Option<&Path>) -> io::Re
         only_skill_file &= entry_name == SKILL_FILE_NAME.as_bytes();
     }
 
-    unlinkat(&dir_fd, SKILL_FILE_NAME, AtFlags::empty())?;
     if !only_skill_file {
+        unlinkat(&dir_fd, SKILL_FILE_NAME, AtFlags::empty())?;
         return Ok(Removed::FileOnly);
     }
-    unlinkat(&parent_fd, name, AtFlags::REMOVEDIR)?;
+    if is_link {
+        unlinkat(&parent_fd, name, AtFlags::empty())?;
+    } else {
+        unlinkat(&dir_fd, SKILL_FILE_NAME, AtFlags::empty())?;
+        unlinkat(&parent_fd, name, AtFlags::REMOVEDIR)?;
+    }
     Ok(Removed::Directory)
 }
 
+fn is_symlink_at(parent: &OwnedFd, name: &std::ffi::OsStr) -> bool {
+    statat(parent, name, AtFlags::SYMLINK_NOFOLLOW)
+        .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Symlink)
+}
+
 fn open_parent(parent: &Path, no_follow_from: Option<&Path>) -> io::Result<OwnedFd> {
-    let Some(root) = no_follow_from.filter(|root| parent.starts_with(root)) else {
+    let Some(root) = no_follow_from else {
         return open_path(parent);
     };
+    let relative = parent
+        .strip_prefix(root)
+        .map_err(|_| io::Error::other("skill directory is outside the repository"))?;
     let mut fd = open_path(root)?;
-    for component in parent.strip_prefix(root).unwrap_or(parent).components() {
+    for component in relative.components() {
         let Component::Normal(part) = component else {
             return Err(io::Error::other("invalid skill directory"));
         };
@@ -159,5 +181,50 @@ mod tests {
 
         assert_eq!(removed, Removed::Directory);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn unlinks_a_symlinked_skill_directory_and_keeps_its_target() {
+        let home = tempfile::tempdir().unwrap();
+        let dotfiles = tempfile::tempdir().unwrap();
+        fs::write(dotfiles.path().join(SKILL_FILE_NAME), "x").unwrap();
+        fs::create_dir_all(home.path().join(".claude/skills")).unwrap();
+        symlink(dotfiles.path(), skill_dir(home.path())).unwrap();
+
+        let removed = remove_skill(&skill_dir(home.path()), None).unwrap();
+
+        assert_eq!(removed, Removed::Directory);
+        assert!(!skill_dir(home.path()).exists());
+        assert!(dotfiles.path().join(SKILL_FILE_NAME).exists());
+    }
+
+    #[test]
+    fn removes_only_the_skill_file_through_a_symlinked_directory_with_other_files() {
+        let home = tempfile::tempdir().unwrap();
+        let dotfiles = tempfile::tempdir().unwrap();
+        fs::write(dotfiles.path().join(SKILL_FILE_NAME), "x").unwrap();
+        fs::write(dotfiles.path().join("other.md"), "y").unwrap();
+        fs::create_dir_all(home.path().join(".claude/skills")).unwrap();
+        symlink(dotfiles.path(), skill_dir(home.path())).unwrap();
+
+        let removed = remove_skill(&skill_dir(home.path()), None).unwrap();
+
+        assert_eq!(removed, Removed::FileOnly);
+        assert!(!dotfiles.path().join(SKILL_FILE_NAME).exists());
+        assert!(dotfiles.path().join("other.md").exists());
+    }
+
+    #[test]
+    fn refuses_when_the_no_follow_root_does_not_contain_the_skill_directory() {
+        let repo = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        let dir = skill_dir(elsewhere.path());
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(SKILL_FILE_NAME), "x").unwrap();
+
+        let result = remove_skill(&dir, Some(repo.path()));
+
+        assert!(result.is_err());
+        assert!(dir.join(SKILL_FILE_NAME).exists());
     }
 }

@@ -168,6 +168,12 @@ fn uninstall(ctx: &Context, args: &SkillsTargetArgs, force: bool) -> Result<(), 
     let install_dir = agents::install_dir(agent, &scope, &ctx.cwd, ctx.home.as_deref())?;
     reject_symlinked_project_dirs(ctx, &scope, &install_dir)?;
     let skill_path = install_dir.join(SKILL_FILE_NAME);
+    let project_root = match scope {
+        Scope::Project => Some(
+            find_git_root(&ctx.cwd).ok_or_else(|| CliError::usage("Git repository not found"))?,
+        ),
+        _ => None,
+    };
 
     if !install_dir.exists() {
         ctx.ui
@@ -208,11 +214,7 @@ fn uninstall(ctx: &Context, args: &SkillsTargetArgs, force: bool) -> Result<(), 
         return Ok(());
     }
 
-    let no_follow_from = match scope {
-        Scope::Project => find_git_root(&ctx.cwd),
-        _ => None,
-    };
-    match remove_skill(&install_dir, no_follow_from.as_deref())? {
+    match remove_skill(&install_dir, project_root.as_deref())? {
         Removed::Directory => ctx
             .ui
             .success(&format!("Removed {}", install_dir.display())),
