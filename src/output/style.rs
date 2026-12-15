@@ -25,7 +25,7 @@ fn replace_unsafe(text: &str, keep: impl Fn(char) -> bool) -> String {
 // The Arabic number signs (U+0600-0605) stay because they are visible.
 // Tag characters go even though subdivision flags use them: they also hide
 // text from the reader that a model reading the same string would still see.
-fn is_unsafe(c: char) -> bool {
+pub(crate) fn is_unsafe(c: char) -> bool {
     c.is_control()
         || matches!(
             c,

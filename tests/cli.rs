@@ -194,6 +194,28 @@ fn tickets_show_accepts_a_uuid_without_team_or_project() {
 }
 
 #[test]
+fn tickets_show_json_escapes_c1_and_bidi_controls_from_the_server() {
+    let server = MockServer::start(vec![
+        Route::new("GET", &format!("/api/v1/tickets/{TICKET_ID}"))
+            .json("{\"title\":\"pay\\u007f\\u009b2J\\u202eevil\"}"),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["tickets", "show", TICKET_ID]);
+    out.assert_success();
+    assert!(
+        !out.stdout
+            .chars()
+            .any(|c| matches!(c, '\u{7f}' | '\u{9b}' | '\u{202e}'))
+    );
+    assert!(out.stdout.contains("\"pay\\u007f\\u009b2J\\u202eevil\""));
+    assert_eq!(
+        out.json()["ticket"]["title"],
+        "pay\u{7f}\u{9b}2J\u{202e}evil"
+    );
+}
+
+#[test]
 fn tickets_show_by_number_without_team_or_project_fails_with_guidance() {
     let server = MockServer::start(vec![]);
     let env = logged_in(&server);
