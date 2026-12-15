@@ -10,13 +10,9 @@ use rustix::io::Errno;
 use crate::skills::SKILL_FILE_NAME;
 use crate::skills::remove::{open_dir, open_path};
 
-/// Writes `content` to `<install_dir>/SKILL.md` through directory handles.
-///
-/// The file is written to an `O_EXCL` temporary file and renamed into place,
-/// so a hard link planted at `SKILL.md` is replaced rather than written
-/// through (`O_TRUNC` on the path would modify the link target's inode).
-/// An existing target must still be a regular file with one link owned by the
-/// current user; anything else is refused instead of silently replaced.
+/// `SKILL.md` is replaced by renaming an `O_EXCL` temporary file into place,
+/// so a hard link planted there is replaced rather than written through
+/// (`O_TRUNC` on the path would modify the link target's inode).
 ///
 /// With `no_follow_from` set, every directory below that root is opened with
 /// `O_NOFOLLOW` (and created if missing), and the root must be owned by the
