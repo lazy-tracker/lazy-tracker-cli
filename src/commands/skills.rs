@@ -1,5 +1,6 @@
-use std::fs;
-use std::io;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Read};
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 use crate::cli::{Agent, SkillsCommand, SkillsTargetArgs};
@@ -101,7 +102,7 @@ fn install(ctx: &Context, args: &SkillsTargetArgs) -> Result<(), CliError> {
     reject_symlinked_project_dirs(ctx, &scope, &install_dir)?;
     let skill_path = install_dir.join(SKILL_FILE_NAME);
 
-    if fs::read_to_string(&skill_path).is_ok_and(|existing| existing == SKILL_CONTENT) {
+    if is_up_to_date(&skill_path) {
         ctx.ui.info("Skills already up to date");
         return Ok(());
     }
@@ -122,10 +123,42 @@ fn install(ctx: &Context, args: &SkillsTargetArgs) -> Result<(), CliError> {
             skill_path.display()
         )));
     }
+    // fs::write would block on a FIFO until a reader shows up.
+    if fs::symlink_metadata(&skill_path).is_ok_and(|m| !m.is_file()) {
+        return Err(CliError::usage(format!(
+            "Refusing to overwrite what is not a regular file: {}",
+            skill_path.display()
+        )));
+    }
     fs::write(&skill_path, SKILL_CONTENT)?;
     ctx.ui
         .success(&format!("Skills installed to {}", skill_path.display()));
     Ok(())
+}
+
+/// The install directory may come from an untrusted repository, so the
+/// existing file can be a link to `/dev/zero`, a FIFO or a huge file: only a
+/// regular file is read, and never more than one byte past the expected size.
+fn is_up_to_date(path: &Path) -> bool {
+    // Checked before opening: opening a device can have side effects.
+    if !fs::metadata(path).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    // O_NONBLOCK keeps a FIFO swapped in after the check from blocking the open.
+    let Ok(file) = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    else {
+        return false;
+    };
+    if !file.metadata().is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    let mut existing = Vec::new();
+    file.take(SKILL_CONTENT.len() as u64 + 1)
+        .read_to_end(&mut existing)
+        .is_ok_and(|_| existing == SKILL_CONTENT.as_bytes())
 }
 
 /// `--project` writes into a repository that may not be trusted, where a
@@ -227,4 +260,58 @@ fn uninstall(ctx: &Context, args: &SkillsTargetArgs, force: bool) -> Result<(), 
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::*;
+
+    fn mkfifo(path: &Path) {
+        let c_path = CString::new(path.as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
+    }
+
+    #[test]
+    fn a_file_with_the_bundled_content_is_up_to_date() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SKILL_FILE_NAME);
+        fs::write(&path, SKILL_CONTENT).unwrap();
+        assert!(is_up_to_date(&path));
+    }
+
+    #[test]
+    fn a_missing_or_different_file_is_not_up_to_date() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SKILL_FILE_NAME);
+        assert!(!is_up_to_date(&path));
+        fs::write(&path, "old").unwrap();
+        assert!(!is_up_to_date(&path));
+    }
+
+    #[test]
+    fn a_file_extending_the_bundled_content_is_not_up_to_date() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SKILL_FILE_NAME);
+        fs::write(&path, format!("{SKILL_CONTENT}{}", "x".repeat(1 << 20))).unwrap();
+        assert!(!is_up_to_date(&path));
+    }
+
+    #[test]
+    fn a_link_to_an_endless_device_is_not_up_to_date() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SKILL_FILE_NAME);
+        std::os::unix::fs::symlink("/dev/zero", &path).unwrap();
+        assert!(!is_up_to_date(&path));
+    }
+
+    #[test]
+    fn a_fifo_without_a_writer_is_not_up_to_date() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join(SKILL_FILE_NAME);
+        mkfifo(&path);
+        assert!(!is_up_to_date(&path));
+    }
 }

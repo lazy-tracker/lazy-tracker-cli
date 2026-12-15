@@ -897,6 +897,55 @@ fn skills_install_refuses_to_write_through_a_symlink() {
 }
 
 #[test]
+fn skills_install_project_dry_run_does_not_read_a_skill_file_linked_to_a_device() {
+    let env = TestEnv::new("https://api.example.com");
+    fs::create_dir_all(env.work.join(".git")).unwrap();
+    let skill_dir = env.work.join(".claude/skills/lazy-tracker-cli");
+    fs::create_dir_all(&skill_dir).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", skill_dir.join("SKILL.md")).unwrap();
+
+    let out = env.run(&[
+        "skills",
+        "install",
+        "--project",
+        "--agent",
+        "claude-code",
+        "--dry-run",
+    ]);
+    out.assert_success();
+    assert!(out.stderr.contains("Would write to:"));
+    assert!(
+        out.stderr
+            .contains(".claude/skills/lazy-tracker-cli/SKILL.md")
+    );
+}
+
+#[test]
+fn skills_install_refuses_to_overwrite_a_fifo() {
+    let env = TestEnv::new("https://api.example.com");
+    let target = env.work.join("skills-out");
+    let skill_dir = target.join("lazy-tracker-cli");
+    fs::create_dir_all(&skill_dir).unwrap();
+    let fifo = skill_dir.join("SKILL.md");
+    let status = std::process::Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .unwrap();
+    assert!(status.success());
+
+    let out = env.run(&[
+        "skills",
+        "install",
+        "--dir",
+        target.to_str().unwrap(),
+        "--agent",
+        "codex",
+    ]);
+    assert_eq!(out.code, Some(1));
+    assert!(out.stderr.contains("not a regular file"));
+}
+
+#[test]
 fn skills_install_project_refuses_a_symlinked_directory_in_the_repository() {
     let env = TestEnv::new("https://api.example.com");
     fs::create_dir_all(env.work.join(".git")).unwrap();
