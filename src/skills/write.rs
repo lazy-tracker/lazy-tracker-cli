@@ -11,8 +11,9 @@ use crate::skills::SKILL_FILE_NAME;
 use crate::skills::remove::{open_dir, open_path};
 
 /// `SKILL.md` is replaced by renaming an `O_EXCL` temporary file into place,
-/// so a hard link planted there is replaced rather than written through
-/// (`O_TRUNC` on the path would modify the link target's inode).
+/// so a hard link swapped in after `check_existing_target` is replaced rather
+/// than written through (`O_TRUNC` on the path would modify the link target's
+/// inode).
 ///
 /// With `no_follow_from` set, every directory below that root is opened with
 /// `O_NOFOLLOW` (and created if missing), and the root must be owned by the
