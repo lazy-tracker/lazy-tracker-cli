@@ -15,8 +15,7 @@ pub fn print_json(value: &Value) {
     let _ = stdout.flush();
 }
 
-/// Pretty JSON whose strings carry no character a terminal would act on or
-/// hide; serde_json itself escapes only U+0000-U+001F.
+// serde_json itself escapes only U+0000-U+001F.
 fn to_terminal_json(value: &Value) -> String {
     let pretty = serde_json::to_string_pretty(value).expect("serializing a Value cannot fail");
     let mut out = String::with_capacity(pretty.len());
