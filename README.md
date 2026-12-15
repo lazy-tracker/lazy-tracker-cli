@@ -184,6 +184,9 @@ lt tickets update <ticket-id> --state started
 # 担当者を追加（既存の担当者は外れない）
 lt tickets update <ticket-id> --assignee "t-oka"
 
+# タグを追加・削除（ほかのタグは変わらない）
+lt tickets update <ticket-id> --tag bug --remove-tag frontend
+
 # 削除
 lt tickets delete <ticket-id>
 
@@ -233,6 +236,15 @@ lt tickets delete <ticket-id> --force
 作成先のリストは指定できず、`--state` から決まる（`unscheduled` なら Icebox、それ以外は Current/Backlog）。
 
 `--tag` はタグ名（完全一致）で照合し、一致しなければタグ ID として照合する。存在しないタグ、同名のタグが複数あるタグ、あるタグの名前と別のタグの ID の両方に一致する値を指定するとエラーになり、チケットは作成されない。存在しないタグは自動作成しない。
+
+#### tickets update のタグオプション
+
+| オプション              | 説明                                             |
+| ----------------------- | ------------------------------------------------ |
+| `--tag <name>`          | 追加するタグの名前または ID（複数回指定可）      |
+| `--remove-tag <name>`   | 外すタグの名前または ID（複数回指定可）          |
+
+`tickets update` はチケットの現在のタグを読み、差分を計算して、ほかのフィールドと同じ 1 回の更新でタグの一覧を送る（API は一覧を置き換えとして扱う）。名前の照合規則は `--tag`（`tickets create`）と同じで、チケット自身が属するプロジェクトのタグから探す。すでに付いているタグの `--tag`、付いていないタグの `--remove-tag` は何もせず、ほかに変更がなければ更新リクエストを送らずに現在のチケットを表示する。同じタグを `--tag` と `--remove-tag` の両方に指定するとエラーになる。読んでから更新するまでの間に他の人がタグを変えると、その変更を上書きすることがある。
 
 ### タグ
 

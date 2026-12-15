@@ -250,6 +250,12 @@ pub struct TicketsUpdateArgs {
     /// Add assignees (existing ones are kept): comma-separated display names, user IDs or "me"
     #[arg(long, value_name = "NAMES")]
     pub assignee: Option<String>,
+    /// Tag name or ID to add (repeatable; existing tags are kept)
+    #[arg(long = "tag", value_name = "NAME")]
+    pub tags: Vec<String>,
+    /// Tag name or ID to remove (repeatable)
+    #[arg(long = "remove-tag", value_name = "NAME")]
+    pub remove_tags: Vec<String>,
 }
 
 #[derive(Debug, Args)]

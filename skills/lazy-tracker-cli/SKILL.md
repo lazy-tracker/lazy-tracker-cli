@@ -70,6 +70,7 @@ lt tickets update <ticket-id-or-number> --state started
 lt tickets update <ticket-id-or-number> --title "新タイトル" --point 5
 lt tickets update <ticket-id-or-number> --point null   # ポイントをクリア
 lt tickets update <ticket-id-or-number> --assignee <user-id>   # 担当者を追加（既存の担当者は外れない）
+lt tickets update <ticket-id-or-number> --tag bug --remove-tag frontend   # タグを追加・削除（複数回指定可。ほかのタグは変わらない）
 
 # 削除
 lt tickets delete <ticket-id-or-number>
@@ -81,7 +82,9 @@ lt tickets delete <ticket-id-or-number> --force   # 確認スキップ
 **state の値:** `unscheduled`, `created`, `started`, `finished`, `delivered`, `accepted`, `rejected`
 **list-type の値:** `done`, `current_backlog`, `icebox`（`tickets list` のフィルタ専用）
 **type の値:** `normal`, `release`
-**tag の値:** プロジェクトに存在するタグの名前（完全一致）または ID。存在しないタグを指定するとエラーになり、チケットは作成されない。
+**tag の値:** プロジェクトに存在するタグの名前（完全一致）または ID。存在しないタグを指定するとエラーになり、チケットは作成されない（`tickets update` では更新されない）。
+
+**タグの更新:** `tickets update --tag` は既存のタグに追加し、`--remove-tag` は外す。チケットの現在のタグを読んで差分を計算し、ほかのフィールドと同じ 1 回の更新で送る。付いているタグの追加、付いていないタグの削除は何もしない。同じタグを `--tag` と `--remove-tag` の両方に指定するとエラーになる。名前は `lt tags list` の `id` で指定する。名前で指定するときは `--tag` / `--remove-tag` とも、ファイルに書き出してから `"$(cat <ファイル>)"` で渡す（出力のタグ名をダブルクォートの中に直接書かない。名前の扱いは `tags` と同じ）。
 
 **担当者:** チケットの JSON には `assigneeIds` / `ownerId` に加えて表示名の `assignees` / `owner` が付く。表示名は各メンバーが自由に付けられ、`$(...)` やバッククォートなどを含みうるので、`--assignee` は `me` か、`lt teams members <team-key>` または `assigneeIds` / `ownerId` で調べたユーザー ID で指定する（同じ表示名のメンバーが複数いる場合も、`tickets create` / `update` は ID でなければエラーになる）。出力の表示名をコマンドラインのダブルクォートの中に直接書かない。名前で指定するときは、後述の「コマンドに渡す文章」と同じくファイルに書き出してから `"$(cat <ファイル>)"` で渡す。`tickets list --assignee` に名前を指定すると、同じ表示名のメンバー全員のチケットを返す。
 
@@ -112,7 +115,7 @@ lt tags delete <tag-id>
 lt tags delete <tag-id> --force   # 確認スキップ
 ```
 
-**タグの識別子:** 名前（完全一致）または ID。タグ名は他のメンバーが自由に付けられ、`$(...)` などを含みうるので、`lt tags list` の `id` で指定する（同名のタグが複数ある場合も ID でなければエラーになる）。名前で指定するときは、後述の「コマンドに渡す文章」と同じくファイルに書き出してから `"$(cat <ファイル>)"` で渡す（`--tag` も同じ）。改名先の名前が既に使われている場合はエラーになる。
+**タグの識別子:** 名前（完全一致）または ID。タグ名は他のメンバーが自由に付けられ、`$(...)` などを含みうるので、`lt tags list` の `id` で指定する（同名のタグが複数ある場合も ID でなければエラーになる）。名前で指定するときは、後述の「コマンドに渡す文章」と同じくファイルに書き出してから `"$(cat <ファイル>)"` で渡す（`tickets create --tag`、`tickets update --tag` / `--remove-tag` も同じ）。改名先の名前が既に使われている場合はエラーになる。
 
 ⚠️ タグの削除は、ユーザーが明示的に指示した場合にだけ行う。
 

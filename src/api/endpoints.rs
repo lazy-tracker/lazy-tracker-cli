@@ -216,6 +216,9 @@ pub struct TicketUpdateRequest {
     pub point: Option<Option<i32>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub release_date: Option<Option<String>>,
+    /// The backend replaces the whole set; omitting the field keeps the current tags.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_ids: Option<Vec<String>>,
 }
 
 #[derive(Debug, Serialize)]
