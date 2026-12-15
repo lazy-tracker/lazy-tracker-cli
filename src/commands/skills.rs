@@ -116,7 +116,9 @@ fn install(ctx: &Context, args: &SkillsTargetArgs) -> Result<(), CliError> {
     }
 
     let project_root = match scope {
-        Scope::Project => find_git_root(&ctx.cwd),
+        Scope::Project => Some(
+            find_git_root(&ctx.cwd).ok_or_else(|| CliError::usage("Git repository not found"))?,
+        ),
         _ => None,
     };
     write_skill(
