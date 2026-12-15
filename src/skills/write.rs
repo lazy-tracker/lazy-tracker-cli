@@ -57,7 +57,7 @@ fn open_install_dir(install_dir: &Path, no_follow_from: Option<&Path>) -> io::Re
     let root_stat = rustix::fs::fstat(&fd)?;
     if root_stat.st_uid != current_euid() {
         return Err(io::Error::other(format!(
-            "Refusing to write into a repository owned by another user: {}",
+            "Refusing to write into a repository owned by another user: {} (run lt as the repository owner, not via sudo)",
             root.display()
         )));
     }
