@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::auth::store::{TokenStore, parse_stored, serialize};
 use crate::auth::token::TokenData;
-use crate::config::paths::write_private_atomic;
+use crate::config::paths::{is_owner_only, write_private_atomic};
 use crate::error::StoreError;
 
 pub struct FileStore {
@@ -25,7 +25,7 @@ impl FileStore {
         let dir_owner = fs::metadata(dir)
             .map_err(|e| self.unavailable("read", e))?
             .uid();
-        if meta.mode() & 0o077 != 0 || meta.uid() != dir_owner {
+        if !is_owner_only(&meta, dir_owner) {
             return Err(StoreError::Unavailable(format!(
                 "Refusing to read {}: it must be owned by you and not accessible to others (chmod 600).",
                 self.path.display()

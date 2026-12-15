@@ -48,6 +48,13 @@ pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// A file that may hold secrets or serve as a lock must belong to `owner_uid`
+/// and be closed to group and others. `legacy.rs` deliberately uses a looser
+/// rule (it only rejects write access), so it does not share this.
+pub fn is_owner_only(meta: &fs::Metadata, owner_uid: u32) -> bool {
+    meta.uid() == owner_uid && meta.mode() & 0o077 == 0
+}
+
 /// May hold tokens, so the file must stay owner-only.
 pub fn write_private_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
@@ -87,6 +94,22 @@ pub fn write_private_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn owner_only_requires_the_owner_and_no_group_or_other_access() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("f");
+        fs::write(&path, b"").unwrap();
+        let uid = fs::metadata(&path).unwrap().uid();
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let meta = fs::metadata(&path).unwrap();
+        assert!(is_owner_only(&meta, uid));
+        assert!(!is_owner_only(&meta, uid + 1));
+
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+        assert!(!is_owner_only(&fs::metadata(&path).unwrap(), uid));
+    }
 
     #[test]
     fn override_wins_over_xdg_and_home() {
