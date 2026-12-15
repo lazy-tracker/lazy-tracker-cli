@@ -11,6 +11,7 @@ use crate::output::prompt::{ask, confirm};
 use crate::skills::agents::{self, ALL, Scope};
 use crate::skills::git_root::find_git_root;
 use crate::skills::remove::{Removed, remove_skill};
+use crate::skills::write::write_skill;
 use crate::skills::{SKILL_CONTENT, SKILL_FILE_NAME};
 
 pub fn run(ctx: &Context, command: Option<SkillsCommand>) -> Result<(), CliError> {
@@ -114,23 +115,17 @@ fn install(ctx: &Context, args: &SkillsTargetArgs) -> Result<(), CliError> {
         return Ok(());
     }
 
-    fs::create_dir_all(&install_dir)?;
-    // fs::write follows symlinks; a pre-planted link must not redirect the
-    // write outside the install directory.
-    if is_symlink(&skill_path) {
-        return Err(CliError::usage(format!(
-            "Refusing to write through symlink: {}",
-            skill_path.display()
-        )));
-    }
-    // fs::write would block on a FIFO until a reader shows up.
-    if fs::symlink_metadata(&skill_path).is_ok_and(|m| !m.is_file()) {
-        return Err(CliError::usage(format!(
-            "Refusing to overwrite what is not a regular file: {}",
-            skill_path.display()
-        )));
-    }
-    fs::write(&skill_path, SKILL_CONTENT)?;
+    let project_root = match scope {
+        Scope::Project => Some(
+            find_git_root(&ctx.cwd).ok_or_else(|| CliError::usage("Git repository not found"))?,
+        ),
+        _ => None,
+    };
+    write_skill(
+        &install_dir,
+        project_root.as_deref(),
+        SKILL_CONTENT.as_bytes(),
+    )?;
     ctx.ui
         .success(&format!("Skills installed to {}", skill_path.display()));
     Ok(())
