@@ -127,7 +127,14 @@ pub fn resolve_team_project(
     search: &ProjectFileSearch,
     settings: &Settings,
 ) -> Result<Option<TeamProject>, CliError> {
-    let file = find_project_file(search)?.unwrap_or_default();
+    let given = |value: Option<&str>| value.is_some_and(|v| !v.is_empty());
+    // The file cannot change the outcome here, so a broken or refused one
+    // (such as a `.git` planted in a shared /tmp) must not block the command.
+    let file = if given(team) && given(project) {
+        PartialProject::default()
+    } else {
+        find_project_file(search)?.unwrap_or_default()
+    };
     let pick = |cli: Option<&str>, file: Option<&String>, global: Option<&String>| {
         [
             (cli, false),
@@ -368,6 +375,37 @@ mod tests {
                 .unwrap()
                 .unwrap();
         assert_eq!(resolved.team, "cli-team");
+    }
+
+    #[test]
+    fn a_project_file_is_not_consulted_when_cli_gives_both_team_and_project() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo(root.path());
+        write(&repo, "{not json");
+
+        let resolved =
+            resolve_team_project(Some("t"), Some("p"), &search(&repo), &Settings::default())
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            (resolved.team.as_str(), resolved.project.as_str()),
+            ("t", "p")
+        );
+        assert_eq!(resolved.from_file, None);
+    }
+
+    #[test]
+    fn a_project_file_is_still_consulted_when_cli_gives_only_one_field_or_empty_values() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo(root.path());
+        write(&repo, "{not json");
+
+        for (team, project) in [(Some("t"), None), (None, Some("p")), (Some(""), Some(""))] {
+            assert!(
+                resolve_team_project(team, project, &search(&repo), &Settings::default()).is_err(),
+                "team={team:?} project={project:?}"
+            );
+        }
     }
 
     #[test]
