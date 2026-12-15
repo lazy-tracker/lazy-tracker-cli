@@ -21,9 +21,6 @@ fn to_terminal_json(value: &Value) -> String {
     let pretty = serde_json::to_string_pretty(value).expect("serializing a Value cannot fail");
     let mut out = String::with_capacity(pretty.len());
     for c in pretty.chars() {
-        // A raw newline is only ever the pretty-printer's layout: serde_json
-        // already escapes the ones inside strings. Every other unsafe character
-        // can only sit inside a string, where `\uXXXX` keeps the value intact.
         if c != '\n' && is_unsafe(c) {
             for unit in c.encode_utf16(&mut [0; 2]) {
                 let _ = write!(out, "\\u{unit:04x}");
