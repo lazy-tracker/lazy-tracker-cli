@@ -25,22 +25,29 @@ fn replace_unsafe(text: &str, keep: impl Fn(char) -> bool) -> String {
 // The Arabic number signs (U+0600-0605) stay because they are visible.
 // Tag characters go even though subdivision flags use them: they also hide
 // text from the reader that a model reading the same string would still see.
+// Variation selectors (U+FE00-FE0F, U+E0100-E01EF) stay: replacing them breaks
+// emoji presentation and the ideographic variants used in Japanese names.
 pub(crate) fn is_unsafe(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
             '\u{00AD}'
+                | '\u{034F}'
                 | '\u{061C}'
+                | '\u{115F}'
+                | '\u{1160}'
                 | '\u{180E}'
                 | '\u{200B}'
                 | '\u{200E}'
                 | '\u{200F}'
                 | '\u{202A}'..='\u{202E}'
                 | '\u{2060}'..='\u{2064}'
-                | '\u{2066}'..='\u{2069}'
+                | '\u{2066}'..='\u{206F}'
                 | '\u{2028}'
                 | '\u{2029}'
+                | '\u{3164}'
                 | '\u{FEFF}'
+                | '\u{FFA0}'
                 | '\u{FFF9}'..='\u{FFFB}'
                 | '\u{E0000}'..='\u{E007F}'
         )
@@ -105,6 +112,20 @@ mod tests {
             strip_controls("a\u{061C}b\u{2060}c\u{00AD}d\u{FFF9}e\u{E0041}f"),
             "a?b?c?d?e?f"
         );
+    }
+
+    #[test]
+    fn strip_controls_replaces_deprecated_format_and_hangul_filler_characters() {
+        assert_eq!(
+            strip_controls("a\u{206A}b\u{206F}c\u{034F}d\u{115F}e\u{1160}f\u{3164}g\u{FFA0}h"),
+            "a?b?c?d?e?f?g?h"
+        );
+    }
+
+    #[test]
+    fn strip_controls_keeps_variation_selectors_used_by_emoji_and_ideographs() {
+        let text = "\u{2764}\u{FE0F} \u{845B}\u{E0100}";
+        assert_eq!(strip_controls(text), text);
     }
 
     #[test]
