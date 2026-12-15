@@ -83,7 +83,7 @@ fn open_parent(parent: &Path, no_follow_from: Option<&Path>) -> io::Result<Owned
     Ok(fd)
 }
 
-fn open_path(path: &Path) -> io::Result<OwnedFd> {
+pub(super) fn open_path(path: &Path) -> io::Result<OwnedFd> {
     Ok(rustix::fs::open(
         path,
         OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
@@ -91,7 +91,7 @@ fn open_path(path: &Path) -> io::Result<OwnedFd> {
     )?)
 }
 
-fn open_dir(parent: &OwnedFd, name: &std::ffi::OsStr) -> io::Result<OwnedFd> {
+pub(super) fn open_dir(parent: &OwnedFd, name: &std::ffi::OsStr) -> io::Result<OwnedFd> {
     Ok(openat(
         parent,
         name,
