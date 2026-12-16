@@ -29,9 +29,8 @@ const MAX_PROJECT_FILE_BYTES: u64 = 64 * 1024;
 /// Only `team` and `project` are read. The API URL is deliberately ignored so
 /// a committed file cannot redirect where the bearer token is sent.
 ///
-/// With `owner`, the file must belong to that user; this is checked on the
-/// opened handle, before the content is parsed, so a planted broken file is
-/// reported as untrusted.
+/// The owner must be checked on the opened handle, not the path, so the file
+/// cannot be swapped between the check and the read.
 fn read_project_file(path: &Path, owner: Option<u32>) -> Result<Option<PartialProject>, CliError> {
     let broken = |reason: String| {
         CliError::usage(format!(
