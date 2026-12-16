@@ -47,10 +47,13 @@ impl RawResponse {
 
 pub fn build_url(base: &str, segments: &[&str]) -> Result<String, CliError> {
     let invalid = || CliError::usage(format!("Invalid API URL: {base}"));
-    if let Some(segment) = segments.iter().find(|s| matches!(**s, "" | "." | "..")) {
-        return Err(CliError::usage(format!(
-            "Invalid identifier: \"{segment}\""
-        )));
+    // url skips tab, LF and CR inside a segment, so "..\t" would still pop a
+    // segment if only the exact strings were refused.
+    if let Some(segment) = segments
+        .iter()
+        .find(|s| matches!(**s, "" | "." | "..") || s.chars().any(char::is_control))
+    {
+        return Err(CliError::usage(format!("Invalid identifier: {segment:?}")));
     }
     let mut url = Url::parse(base).map_err(|_| invalid())?;
     url.path_segments_mut()
@@ -403,6 +406,25 @@ mod tests {
             .unwrap_err();
             assert!(matches!(err, CliError::Usage(_)));
         }
+    }
+
+    #[test]
+    fn segments_with_control_characters_are_rejected_instead_of_changing_the_path() {
+        for segment in ["..\t", "\t", ".\n.", "\r..", "a\u{7f}", "a\u{85}"] {
+            let err = build_url(
+                "https://api.example.com",
+                &["api", "v1", "teams", segment, "projects", "p"],
+            )
+            .unwrap_err();
+            assert!(matches!(err, CliError::Usage(_)));
+        }
+    }
+
+    #[test]
+    fn a_rejected_segment_is_shown_escaped_in_the_error() {
+        let err =
+            build_url("https://api.example.com", &["api", "v1", "teams", "..\t"]).unwrap_err();
+        assert_eq!(err.to_string(), r#"Invalid identifier: "..\t""#);
     }
 
     #[test]
