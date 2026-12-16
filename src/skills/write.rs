@@ -7,6 +7,7 @@ use std::path::{Component, Path};
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, mkdirat, openat, renameat, statat, unlinkat};
 use rustix::io::Errno;
 
+use crate::config::paths::current_euid;
 use crate::skills::SKILL_FILE_NAME;
 use crate::skills::remove::{open_dir, open_path};
 
@@ -96,11 +97,6 @@ fn check_existing_target(dir_fd: &OwnedFd, name: &OsStr, install_dir: &Path) -> 
             path.display()
         ))),
     }
-}
-
-fn current_euid() -> u32 {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    unsafe { libc::geteuid() }
 }
 
 #[cfg(test)]

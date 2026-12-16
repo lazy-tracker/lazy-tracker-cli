@@ -55,6 +55,11 @@ pub fn is_owner_only(meta: &fs::Metadata, owner_uid: u32) -> bool {
     meta.uid() == owner_uid && meta.mode() & 0o077 == 0
 }
 
+pub fn current_euid() -> u32 {
+    // SAFETY: geteuid has no preconditions and cannot fail.
+    unsafe { libc::geteuid() }
+}
+
 /// May hold tokens, so the file must stay owner-only.
 pub fn write_private_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
