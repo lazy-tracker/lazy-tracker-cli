@@ -126,7 +126,7 @@ pub fn find_project_file(search: &ProjectFileSearch) -> Result<Option<PartialPro
     for dir in search.cwd.ancestors() {
         let git_path = dir.join(".git");
         if let Ok(git) = fs::symlink_metadata(&git_path) {
-            if git.uid() != search.user || !trusted_dir(dir, search.user) {
+            if !is_trusted(&git, search.user) || !trusted_dir(dir, search.user) {
                 return Err(untrusted(&git_path));
             }
             boundary = dir;
