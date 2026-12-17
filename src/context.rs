@@ -136,6 +136,7 @@ impl Context {
             cwd: &self.cwd,
             home: self.home.as_deref(),
             explicit: self.project_file.as_deref(),
+            user: paths::current_euid(),
         }
     }
 

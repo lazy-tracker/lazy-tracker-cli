@@ -1,6 +1,6 @@
 use std::fs;
 use std::io::{self, Read};
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
@@ -28,28 +28,36 @@ const MAX_PROJECT_FILE_BYTES: u64 = 64 * 1024;
 
 /// Only `team` and `project` are read. The API URL is deliberately ignored so
 /// a committed file cannot redirect where the bearer token is sent.
-fn read_project_file(path: &Path) -> Result<Option<PartialProject>, CliError> {
+///
+/// The owner must be checked on the opened handle, not the path, so the file
+/// cannot be swapped between the check and the read.
+fn read_project_file(path: &Path, owner: Option<u32>) -> Result<Option<PartialProject>, CliError> {
     let broken = |reason: String| {
         CliError::usage(format!(
             "Cannot use {}: {reason}. Fix or remove the file.",
             path.display()
         ))
     };
-    // Checked before opening: opening a FIFO would block until a writer shows up.
-    let metadata = match fs::metadata(path) {
-        Ok(metadata) => metadata,
+    // O_NONBLOCK: opening a FIFO would otherwise block until a writer shows up.
+    let file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(broken(e.to_string())),
     };
+    let metadata = file.metadata().map_err(|e| broken(e.to_string()))?;
     if !metadata.is_file() {
         return Err(broken("not a regular file".to_owned()));
     }
+    if owner.is_some_and(|owner| !is_trusted(&metadata, owner)) {
+        return Err(untrusted(path));
+    }
     let mut content = String::new();
-    fs::File::open(path)
-        .and_then(|file| {
-            file.take(MAX_PROJECT_FILE_BYTES + 1)
-                .read_to_string(&mut content)
-        })
+    file.take(MAX_PROJECT_FILE_BYTES + 1)
+        .read_to_string(&mut content)
         .map_err(|e| broken(e.to_string()))?;
     if content.len() as u64 > MAX_PROJECT_FILE_BYTES {
         return Err(broken("larger than 64 KiB".to_owned()));
@@ -72,15 +80,40 @@ pub struct ProjectFileSearch<'a> {
     pub cwd: &'a Path,
     pub home: Option<&'a Path>,
     pub explicit: Option<&'a Path>,
+    /// The effective uid: files and directories found by the search must be its own.
+    pub user: u32,
+}
+
+/// Only the owner is checked, the same line git draws for CVE-2022-24765.
+/// Loose permissions or hard links on the user's own files are left to the
+/// user who loosened them: shared places such as /tmp are owned by root and
+/// are refused by the owner check alone.
+fn is_trusted(meta: &fs::Metadata, user: u32) -> bool {
+    meta.uid() == user
+}
+
+fn untrusted(path: &Path) -> CliError {
+    CliError::usage(format!(
+        "Refusing {}: it or the directory holding it belongs to another user. Pass --team and --project, or set LT_PROJECT_FILE.",
+        path.display()
+    ))
+}
+
+fn trusted_dir(dir: &Path, user: u32) -> bool {
+    fs::metadata(dir).is_ok_and(|meta| is_trusted(&meta, user))
 }
 
 /// Walks up to the git root, or HOME outside a repository. A file in a parent
 /// of the repository is never picked up implicitly, because anyone who can
 /// write there (a shared `/tmp`, an enclosing checkout) would otherwise choose
 /// the project that updates and deletes act on.
+///
+/// A `.git` or project file that another user could have placed (it, or the
+/// directory holding it, is not the user's own) is refused loudly: skipping it
+/// would silently move the boundary or fall back to the default project.
 pub fn find_project_file(search: &ProjectFileSearch) -> Result<Option<PartialProject>, CliError> {
     if let Some(path) = search.explicit {
-        return match read_project_file(path)? {
+        return match read_project_file(path, None)? {
             Some(found) => Ok(Some(found)),
             None if path.exists() => Ok(None),
             None => Err(CliError::usage(format!(
@@ -89,18 +122,12 @@ pub fn find_project_file(search: &ProjectFileSearch) -> Result<Option<PartialPro
             ))),
         };
     }
-    // A `.git` that belongs to someone other than the owner of the working
-    // directory (planted in a shared parent such as /tmp) is refused loudly:
-    // skipping it would silently move the boundary.
-    let owner = fs::metadata(search.cwd).ok().map(|m| m.uid());
     let mut boundary = search.cwd;
     for dir in search.cwd.ancestors() {
-        if let Ok(git) = fs::symlink_metadata(dir.join(".git")) {
-            if Some(git.uid()) != owner {
-                return Err(CliError::usage(format!(
-                    "{} belongs to another user. Pass --team and --project, or set LT_PROJECT_FILE.",
-                    dir.join(".git").display()
-                )));
+        let git_path = dir.join(".git");
+        if let Ok(git) = fs::symlink_metadata(&git_path) {
+            if !is_trusted(&git, search.user) || !trusted_dir(dir, search.user) {
+                return Err(untrusted(&git_path));
             }
             boundary = dir;
             break;
@@ -111,7 +138,11 @@ pub fn find_project_file(search: &ProjectFileSearch) -> Result<Option<PartialPro
         }
     }
     for dir in search.cwd.ancestors() {
-        if let Some(found) = read_project_file(&dir.join(PROJECT_FILE_NAME))? {
+        let path = dir.join(PROJECT_FILE_NAME);
+        if fs::symlink_metadata(&path).is_ok() && !trusted_dir(dir, search.user) {
+            return Err(untrusted(&path));
+        }
+        if let Some(found) = read_project_file(&path, Some(search.user))? {
             return Ok(Some(found));
         }
         if dir == boundary {
@@ -167,6 +198,8 @@ pub fn resolve_team_project(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::paths::current_euid;
+    use std::os::unix::fs::PermissionsExt;
 
     fn write(dir: &Path, content: &str) {
         fs::write(dir.join(PROJECT_FILE_NAME), content).unwrap();
@@ -177,6 +210,7 @@ mod tests {
             cwd,
             home: None,
             explicit: None,
+            user: current_euid(),
         }
     }
 
@@ -222,6 +256,7 @@ mod tests {
             cwd: &work,
             home: Some(&home),
             explicit: None,
+            user: current_euid(),
         };
         let found = find_project_file(&search).unwrap().unwrap();
         assert_eq!(found.team.as_deref(), Some("home"));
@@ -251,6 +286,7 @@ mod tests {
             cwd: &repo,
             home: None,
             explicit: Some(&explicit),
+            user: current_euid(),
         };
         let found = find_project_file(&search).unwrap().unwrap();
         assert_eq!(found.project.as_deref(), Some("mono"));
@@ -264,6 +300,7 @@ mod tests {
             cwd: root.path(),
             home: None,
             explicit: Some(&missing),
+            user: current_euid(),
         };
         assert!(matches!(
             find_project_file(&search),
@@ -295,6 +332,7 @@ mod tests {
             cwd: &sub,
             home: Some(Path::new("/")),
             explicit: None,
+            user: current_euid(),
         };
         let found = find_project_file(&search).unwrap().unwrap();
         assert_eq!(found.team.as_deref(), Some("t"));
@@ -328,6 +366,141 @@ mod tests {
 
         let err = find_project_file(&search(&repo)).unwrap_err();
         assert!(err.to_string().contains("larger than 64 KiB"));
+    }
+
+    fn as_user(cwd: &Path, user: u32) -> ProjectFileSearch<'_> {
+        ProjectFileSearch {
+            user,
+            ..search(cwd)
+        }
+    }
+
+    fn chmod(path: &Path, mode: u32) {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[test]
+    fn a_project_file_another_user_placed_is_refused_before_it_is_parsed() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), "{not json");
+
+        let err = find_project_file(&as_user(root.path(), current_euid() + 1)).unwrap_err();
+        assert!(err.to_string().contains("belongs to another user"));
+        assert!(!err.to_string().contains("Fix or remove the file"));
+    }
+
+    #[test]
+    fn a_refused_project_file_names_itself_and_the_ways_around_it() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), r#"{"team":"planted","project":"p"}"#);
+
+        let err = find_project_file(&as_user(root.path(), current_euid() + 1)).unwrap_err();
+        assert!(err.to_string().contains(PROJECT_FILE_NAME));
+        assert!(err.to_string().contains("--team and --project"));
+        assert!(err.to_string().contains("LT_PROJECT_FILE"));
+    }
+
+    #[test]
+    fn an_own_project_file_in_a_directory_anyone_can_write_is_used() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("tmp");
+        fs::create_dir(&shared).unwrap();
+        write(&shared, r#"{"team":"t","project":"p"}"#);
+        chmod(&shared, 0o777);
+
+        let found = find_project_file(&search(&shared)).unwrap().unwrap();
+        assert_eq!(found.team.as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn an_own_project_file_anyone_can_write_is_used() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), r#"{"team":"t","project":"p"}"#);
+        chmod(&root.path().join(PROJECT_FILE_NAME), 0o666);
+
+        let found = find_project_file(&search(root.path())).unwrap().unwrap();
+        assert_eq!(found.project.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn a_group_writable_checkout_is_trusted() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo(root.path());
+        write(&repo, r#"{"team":"t","project":"p"}"#);
+        chmod(&repo, 0o775);
+        chmod(&repo.join(PROJECT_FILE_NAME), 0o664);
+
+        let found = find_project_file(&search(&repo)).unwrap().unwrap();
+        assert_eq!(found.team.as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn an_explicit_file_is_used_whoever_owns_it_and_its_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("tmp");
+        fs::create_dir(&shared).unwrap();
+        write(&shared, r#"{"team":"t","project":"p"}"#);
+        chmod(&shared, 0o777);
+        let explicit = shared.join(PROJECT_FILE_NAME);
+
+        let search = ProjectFileSearch {
+            explicit: Some(&explicit),
+            ..as_user(root.path(), current_euid() + 1)
+        };
+        let found = find_project_file(&search).unwrap().unwrap();
+        assert_eq!(found.project.as_deref(), Some("p"));
+    }
+
+    #[test]
+    fn a_git_entry_owned_by_another_user_is_refused() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = repo(root.path());
+
+        let err = find_project_file(&as_user(&repo, current_euid() + 1)).unwrap_err();
+        assert!(err.to_string().contains(".git"));
+    }
+
+    #[test]
+    fn an_own_git_entry_in_a_directory_anyone_can_write_is_the_boundary() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("tmp");
+        let work = shared.join("work");
+        fs::create_dir_all(shared.join(".git")).unwrap();
+        fs::create_dir(&work).unwrap();
+        write(root.path(), r#"{"team":"above","project":"p"}"#);
+        chmod(&shared, 0o777);
+
+        assert_eq!(find_project_file(&search(&work)).unwrap(), None);
+    }
+
+    #[test]
+    fn an_own_hard_linked_git_file_is_the_boundary() {
+        let root = tempfile::tempdir().unwrap();
+        let shared = root.path().join("shared");
+        let work = shared.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let elsewhere = root.path().join("some-file");
+        fs::write(&elsewhere, "").unwrap();
+        fs::hard_link(&elsewhere, shared.join(".git")).unwrap();
+        write(&shared, r#"{"team":"t","project":"p"}"#);
+        write(root.path(), r#"{"team":"above","project":"p"}"#);
+
+        let found = find_project_file(&search(&work)).unwrap().unwrap();
+        assert_eq!(found.team.as_deref(), Some("t"));
+    }
+
+    #[test]
+    fn a_refused_project_file_does_not_block_a_command_given_both_team_and_project() {
+        let root = tempfile::tempdir().unwrap();
+        write(root.path(), r#"{"team":"planted","project":"p"}"#);
+        let search = as_user(root.path(), current_euid() + 1);
+        assert!(find_project_file(&search).is_err());
+
+        let resolved = resolve_team_project(Some("t"), Some("p"), &search, &Settings::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(resolved.project, "p");
+        assert_eq!(resolved.from_file, None);
     }
 
     #[test]
