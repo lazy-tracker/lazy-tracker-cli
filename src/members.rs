@@ -201,6 +201,7 @@ pub fn matching_ids(
     me: Option<&str>,
     scope: &str,
 ) -> Result<HashSet<String>, CliError> {
+    let scope = &style::strip_controls(scope);
     let mut ids = HashSet::new();
     for name in names {
         if name == ME {
@@ -224,6 +225,7 @@ pub fn assignable_ids(
     me: Option<&str>,
     scope: &str,
 ) -> Result<Vec<String>, CliError> {
+    let scope = &style::strip_controls(scope);
     let mut ids: Vec<String> = Vec::new();
     for name in names {
         let id = if name == ME {
@@ -371,6 +373,28 @@ mod tests {
             err.to_string()
                 .contains("No member named \"Zed\" in team t")
         );
+    }
+
+    #[test]
+    fn a_filter_error_shows_the_scope_without_control_characters() {
+        let err = matching_ids(&names("Zed"), &[], None, "team t\n\u{202e}x").unwrap_err();
+        assert!(err.to_string().contains("in team t??x."));
+    }
+
+    #[test]
+    fn assigning_errors_show_the_scope_without_control_characters() {
+        let scope = "t/p\r\n✓ Ticket deleted";
+        let shared = [member("u1", "Sam"), member("u2", "Sam")];
+        let errors = [
+            assignable_ids(&names("Zed"), &[], None, scope).unwrap_err(),
+            assignable_ids(&names("Sam"), &shared, None, scope).unwrap_err(),
+            assignable_ids(&names("me"), &[], Some("u9"), scope).unwrap_err(),
+        ];
+        for err in errors {
+            let message = err.to_string();
+            assert!(!message.contains(['\n', '\r']), "{message:?}");
+            assert!(message.contains("t/p??✓ Ticket deleted"), "{message:?}");
+        }
     }
 
     #[test]
