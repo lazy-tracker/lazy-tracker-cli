@@ -91,6 +91,8 @@ v0.1.x（Bun 版）からの移行: macOS の Keychain の項目はそのまま�
 
 Linux の OS 名には `/etc/os-release`（無ければ `/usr/lib/os-release`）の `PRETTY_NAME` を使う。独自の OS イメージで `PRETTY_NAME` を書き換えている場合は、その内容が送られる（一部の記号と非 ASCII 文字は除き、64 文字まで）。
 
+環境変数（`HTTPS_PROXY` など）でプロキシを指定している場合、同じ User-Agent はプロキシへの `CONNECT` 要求にも付く。`http://` のプロキシでは、プロキシまでの経路でこの内容が平文で流れる。
+
 ### 設定ファイルの場所
 
 `~/.config/lazy-tracker-cli/config.json`（macOS / Linux 共通。`XDG_CONFIG_HOME` が設定されていれば `$XDG_CONFIG_HOME/lazy-tracker-cli/config.json`）。
