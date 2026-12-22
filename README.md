@@ -85,6 +85,10 @@ Linux で Secret Service が動いていない環境（サーバー、コンテ�
 
 v0.1.x（Bun 版）からの移行: macOS の Keychain の項目はそのまま読めるので再ログインは不要。v0.1.x の設定ファイル（macOS `~/Library/Preferences/lazy-tracker-cli-nodejs/config.json`、Linux `~/.config/lazy-tracker-cli-nodejs/config.json`）は初回実行時に新しい設定ファイルへ引き継がれ、そこに残っていた平文トークンは保存先へ移したうえで削除される。
 
+### サーバーに送る端末情報
+
+ログイン中の CLI を見分けられるように、すべてのリクエストの User-Agent で CLI のバージョン、OS の名前とバージョン、アーキテクチャを送る（例: `lt/0.2.1 (macOS 27.2.1; aarch64)`）。ホスト名やユーザー名は送らない。
+
 ### 設定ファイルの場所
 
 `~/.config/lazy-tracker-cli/config.json`（macOS / Linux 共通。`XDG_CONFIG_HOME` が設定されていれば `$XDG_CONFIG_HOME/lazy-tracker-cli/config.json`）。
