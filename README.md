@@ -89,6 +89,8 @@ v0.1.x（Bun 版）からの移行: macOS の Keychain の項目はそのまま�
 
 ログイン中の CLI を見分けられるように、すべてのリクエストの User-Agent で CLI のバージョン、OS の名前とバージョン、アーキテクチャを送る（例: `lt/0.2.1 (macOS 27.2.1; aarch64)`）。ホスト名やユーザー名は送らない。
 
+Linux の OS 名には `/etc/os-release`（無ければ `/usr/lib/os-release`）の `PRETTY_NAME` を使う。独自の OS イメージで `PRETTY_NAME` を書き換えている場合は、その内容が送られる（一部の記号と非 ASCII 文字は除き、64 文字まで）。
+
 ### 設定ファイルの場所
 
 `~/.config/lazy-tracker-cli/config.json`（macOS / Linux 共通。`XDG_CONFIG_HOME` が設定されていれば `$XDG_CONFIG_HOME/lazy-tracker-cli/config.json`）。
