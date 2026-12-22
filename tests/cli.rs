@@ -657,12 +657,9 @@ fn every_request_carries_the_os_and_architecture_in_the_user_agent() {
         assert!(!os.is_empty(), "{context}");
         // Not checked on Linux: the name there is whatever the host's os-release says.
         if cfg!(target_os = "macos") {
-            let version = os.strip_prefix("macOS").expect(&context);
+            let version = os.strip_prefix("macOS ").expect(&context);
             assert!(
-                version.is_empty()
-                    || version.strip_prefix(' ').is_some_and(|v| {
-                        !v.is_empty() && v.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-                    }),
+                !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
                 "{context}"
             );
         }
