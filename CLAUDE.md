@@ -23,7 +23,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --release --locked       # target/release/lt
 ```
 
-CI（`.github/workflows/ci.yaml`）は ubuntu / macOS で fmt → clippy → test → release build の順に実行する．pre-commit フックは置いていないので，コミット前に上の fmt / clippy / test を手元で通すこと．Linux 専用コード（`src/auth/store/secret_service.rs`）は macOS ではコンパイルされないので，触ったら Linux（Docker の `rust:<toolchain の版>` イメージなど）で clippy / test を通す．
+CI（`.github/workflows/ci.yaml`）は ubuntu / macOS で fmt → clippy → test → release build の順に実行する．pre-commit フックは置いていないので，コミット前に上の fmt / clippy / test を手元で通すこと．Linux 専用コード（`cfg(target_os = "linux")` の部分．`src/auth/store/secret_service.rs`，`src/user_agent.rs` の `os_label` / `read_os_release` など）は macOS ではコンパイルされないので，触ったら Linux（Docker の `rust:<toolchain の版>` イメージなど）で clippy / test を通す．
 
 ## アーキテクチャ
 
