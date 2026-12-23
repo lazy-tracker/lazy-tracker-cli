@@ -32,8 +32,6 @@ fn annotated_with(mut ticket: Value, tags: &[Value]) -> Value {
                 .map_or_else(|| id.clone(), Value::from)
         })
         .collect();
-    // `shift_insert` alone panics or misplaces the key if the server ever
-    // sends its own `tags`.
     fields.shift_remove("tags");
     let after_ids = fields.keys().take_while(|key| *key != "tagIds").count() + 1;
     fields.shift_insert(after_ids, "tags".to_owned(), Value::Array(names));
