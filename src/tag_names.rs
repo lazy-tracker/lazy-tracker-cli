@@ -1,4 +1,4 @@
-//! Tickets carry tag IDs only; tag names come from each project's tag list.
+//! The API returns tickets with tag IDs only, without tag names.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,16 +17,11 @@ fn tag_name<'a>(tags: &'a [Value], id: &str) -> Option<&'a str> {
         .filter(|name| !name.is_empty())
 }
 
-/// Like the member names, tag names are added next to the IDs, and IDs
-/// without a known tag are passed through as they are.
 fn annotated_with(mut ticket: Value, tags: &[Value]) -> Value {
     let Some(fields) = ticket.as_object_mut() else {
         return ticket;
     };
-    let Some(ids_at) = fields.keys().position(|key| key == "tagIds") else {
-        return ticket;
-    };
-    let Some(ids) = fields["tagIds"].as_array() else {
+    let Some(ids) = fields.get("tagIds").and_then(Value::as_array) else {
         return ticket;
     };
     let names = ids
@@ -37,7 +32,11 @@ fn annotated_with(mut ticket: Value, tags: &[Value]) -> Value {
                 .map_or_else(|| id.clone(), Value::from)
         })
         .collect();
-    fields.shift_insert(ids_at + 1, "tags".to_owned(), Value::Array(names));
+    // `shift_insert` alone panics or misplaces the key if the server ever
+    // sends its own `tags`.
+    fields.shift_remove("tags");
+    let after_ids = fields.keys().take_while(|key| *key != "tagIds").count() + 1;
+    fields.shift_insert(after_ids, "tags".to_owned(), Value::Array(names));
     ticket
 }
 
@@ -59,8 +58,6 @@ fn project_to_look_up(ticket: &Value) -> Option<ProjectKey> {
     })
 }
 
-/// Projects whose list could not be fetched are remembered so that a listing
-/// across many tickets warns once per project.
 #[derive(Default)]
 pub struct TagDirectory {
     projects: HashMap<ProjectKey, Vec<Value>>,
@@ -102,8 +99,6 @@ impl TagDirectory {
         }
     }
 
-    /// Annotation never fails the command: without a tag list the IDs
-    /// themselves are shown.
     pub fn annotated(&mut self, ctx: &Context, ticket: Value) -> Value {
         let tags = project_to_look_up(&ticket)
             .and_then(|key| self.project_or_warn(ctx, &key))
@@ -152,6 +147,21 @@ mod tests {
             annotated_with(json!({"tagIds": []}), &[]),
             json!({"tagIds": [], "tags": []})
         );
+    }
+
+    #[test]
+    fn names_replace_tags_sent_by_the_server_wherever_they_are() {
+        for ticket in [
+            json!({"tags": [1], "tagIds": ["id-bug"]}),
+            json!({"tags": [1], "tagIds": ["id-bug"], "z": 1}),
+            json!({"tagIds": ["id-bug"], "z": 1, "tags": [1]}),
+        ] {
+            let ticket = annotated_with(ticket, &tags()).to_string();
+            assert!(
+                ticket.starts_with(r#"{"tagIds":["id-bug"],"tags":["bug"]"#),
+                "{ticket}"
+            );
+        }
     }
 
     #[test]
