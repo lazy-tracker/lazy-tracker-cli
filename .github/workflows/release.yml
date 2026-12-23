@@ -153,12 +153,14 @@ jobs:
           name: ${{ matrix.artifact }}
           path: dist/${{ matrix.artifact }}
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   release:
     name: Create GitHub Release
     needs: build
     runs-on: *linux_x64
+    # Pauses until a required reviewer other than the tag pusher approves.
+    environment: release
     permissions:
       contents: write
       id-token: write
