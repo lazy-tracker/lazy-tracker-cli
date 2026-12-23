@@ -162,6 +162,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let legacy = tmp.path().join("legacy/config.json");
         fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        set_mode(legacy.parent().unwrap(), 0o700);
         fs::write(&legacy, LEGACY).unwrap();
         set_mode(&legacy, 0o600);
         (tmp, legacy)

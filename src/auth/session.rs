@@ -586,6 +586,7 @@ mod tests {
             r#"{"config":{},"tokens":{"accessToken":"a","refreshToken":"r","expiresAt":1,"scope":""}}"#,
         )
         .unwrap();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
         std::fs::set_permissions(&legacy, std::fs::Permissions::from_mode(0o600)).unwrap();
         // An untrusted file also reports no tokens, which would let the
         // removal tests pass without anything being removed.
