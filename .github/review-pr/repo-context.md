@@ -1,4 +1,4 @@
-# repo-context: mk-system/lazy-tracker-cli（ci-mode 用）
+# repo-context: lazy-tracker/lazy-tracker-cli（ci-mode 用）
 
 ## プロジェクト要約
 

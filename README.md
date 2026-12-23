@@ -6,26 +6,26 @@ Lazy Tracker をターミナルから操作するためのCLI
 
 ### シングルバイナリ（推奨）
 
-[Releases](https://github.com/mk-system/lazy-tracker-cli/releases) からプラットフォームに合ったバイナリをダウンロード:
+[Releases](https://github.com/lazy-tracker/lazy-tracker-cli/releases) からプラットフォームに合ったバイナリをダウンロード:
 
 ```bash
 # macOS (Apple Silicon)
-curl -L https://github.com/mk-system/lazy-tracker-cli/releases/latest/download/lt-macos-arm64 -o lt
+curl -L https://github.com/lazy-tracker/lazy-tracker-cli/releases/latest/download/lt-macos-arm64 -o lt
 chmod +x lt
 sudo mv lt /usr/local/bin/
 
 # macOS (Intel)
-curl -L https://github.com/mk-system/lazy-tracker-cli/releases/latest/download/lt-macos-x64 -o lt
+curl -L https://github.com/lazy-tracker/lazy-tracker-cli/releases/latest/download/lt-macos-x64 -o lt
 chmod +x lt
 sudo mv lt /usr/local/bin/
 
 # Linux (x64)
-curl -L https://github.com/mk-system/lazy-tracker-cli/releases/latest/download/lt-linux-x64 -o lt
+curl -L https://github.com/lazy-tracker/lazy-tracker-cli/releases/latest/download/lt-linux-x64 -o lt
 chmod +x lt
 sudo mv lt /usr/local/bin/
 
 # Linux (arm64)
-curl -L https://github.com/mk-system/lazy-tracker-cli/releases/latest/download/lt-linux-arm64 -o lt
+curl -L https://github.com/lazy-tracker/lazy-tracker-cli/releases/latest/download/lt-linux-arm64 -o lt
 chmod +x lt
 sudo mv lt /usr/local/bin/
 ```
@@ -37,7 +37,7 @@ Linux 版は musl の静的リンクバイナリで、glibc のバージョン�
 各リリースには `SHA256SUMS` が添付されている。ダウンロードしたバイナリと同じディレクトリで検証する:
 
 ```bash
-curl -LO https://github.com/mk-system/lazy-tracker-cli/releases/latest/download/SHA256SUMS
+curl -LO https://github.com/lazy-tracker/lazy-tracker-cli/releases/latest/download/SHA256SUMS
 shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
 
@@ -46,7 +46,7 @@ shasum -a 256 -c SHA256SUMS --ignore-missing
 各バイナリには GitHub Actions でビルドしたことを示す来歴証明（build provenance attestation）も付いている。GitHub CLI で検証できる:
 
 ```bash
-gh attestation verify lt-macos-arm64 --repo mk-system/lazy-tracker-cli
+gh attestation verify lt-macos-arm64 --repo lazy-tracker/lazy-tracker-cli
 ```
 
 ### ソースからビルド
@@ -54,7 +54,7 @@ gh attestation verify lt-macos-arm64 --repo mk-system/lazy-tracker-cli
 Rust のツールチェーン（[rustup](https://rustup.rs/)）が必要。バージョンは `rust-toolchain.toml` で固定されており、rustup が自動で導入する。
 
 ```bash
-git clone https://github.com/mk-system/lazy-tracker-cli.git
+git clone https://github.com/lazy-tracker/lazy-tracker-cli.git
 cd lazy-tracker-cli
 cargo build --release --locked
 sudo cp target/release/lt /usr/local/bin/
