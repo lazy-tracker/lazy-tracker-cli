@@ -208,11 +208,13 @@ lt tickets delete <ticket-id> --force
 | `--table`             | テーブル形式で表示                                                                      |
 | `--columns <cols>`    | 表示カラム (カンマ区切り)                                                               |
 
-利用可能なカラム: `id`, `ticketNumber`, `title`, `state`, `listType`, `point`, `projectKey`, `teamKey`, `ticketType`, `assignees`, `owner`（既定は `ticketNumber,title,state,projectKey,teamKey,assignees`）
+利用可能なカラム: `id`, `ticketNumber`, `title`, `state`, `listType`, `point`, `projectKey`, `teamKey`, `ticketType`, `assignees`, `owner`, `tags`（既定は `ticketNumber,title,state,projectKey,teamKey,assignees`）
 
-#### 担当者・オーナーの表示名
+#### 担当者・オーナーの表示名とタグ名
 
 `tickets list` / `show` / `create` / `update` の JSON では、`assigneeIds` の直後に `assignees`（表示名の配列）、`ownerId` の直後に `owner`（表示名または `null`）を付ける。ID のフィールドはそのまま残る。表示名はチケットのチームのメンバー一覧から引き、メンバー一覧を取得できなかった場合は stderr に警告を出して ID をそのまま表示する。
+
+同じ JSON で、`tagIds` の直後に `tags`（タグ名の配列。`tagIds` と同じ順序）を付ける。タグ名はチケットのプロジェクトのタグ一覧から引く。一覧に無い ID（削除されたタグなど）はそのまま表示し、タグ一覧を取得できなかった場合は stderr に警告を出して ID をそのまま表示する。
 
 `--assignee` は表示名・ユーザー ID・`me`（自分）をカンマ区切りで受け付ける。`tickets create` / `update` では割り当て先のプロジェクトのメンバーから探し、同じ表示名のメンバーが複数いる場合はエラーになる（その場合はユーザー ID で指定する）。`tickets update` は担当者を**追加**するだけで、既存の担当者は外れない。名前はオプションや `.lazy-tracker.json` ではなく、チケット自身が属するプロジェクトで解決する。
 

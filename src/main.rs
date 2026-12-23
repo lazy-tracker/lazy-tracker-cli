@@ -12,6 +12,7 @@ mod log;
 mod members;
 mod output;
 mod skills;
+mod tag_names;
 mod tag_ref;
 mod ticket_ref;
 

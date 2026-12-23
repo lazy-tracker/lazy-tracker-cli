@@ -86,6 +86,8 @@ lt tickets delete <ticket-id-or-number> --force   # 確認スキップ
 
 **タグの更新:** `tickets update --tag` は既存のタグに追加し、`--remove-tag` は外す。チケットの現在のタグを読んで差分を計算し、ほかのフィールドと同じ 1 回の更新で送る。付いているタグの追加、付いていないタグの削除は何もしない。同じタグを `--tag` と `--remove-tag` の両方に指定するとエラーになる。名前は `lt tags list` の `id` で指定する。名前で指定するときは `--tag` / `--remove-tag` とも、ファイルに書き出してから `"$(cat <ファイル>)"` で渡す（出力のタグ名をダブルクォートの中に直接書かない。名前の扱いは `tags` と同じ）。
 
+**タグ名:** チケットの JSON には `tagIds` の直後にタグ名の `tags`（同じ順序）が付く。一覧に無いタグと、タグ一覧を取得できなかった場合（stderr に警告が出る）は、名前の代わりに ID が入る。`--tag` / `--remove-tag` には `tags` の名前ではなく `tagIds` の ID を渡す。
+
 **担当者:** チケットの JSON には `assigneeIds` / `ownerId` に加えて表示名の `assignees` / `owner` が付く。表示名は各メンバーが自由に付けられ、`$(...)` やバッククォートなどを含みうるので、`--assignee` は `me` か、`lt teams members <team-key>` または `assigneeIds` / `ownerId` で調べたユーザー ID で指定する（同じ表示名のメンバーが複数いる場合も、`tickets create` / `update` は ID でなければエラーになる）。出力の表示名をコマンドラインのダブルクォートの中に直接書かない。名前で指定するときは、後述の「コマンドに渡す文章」と同じくファイルに書き出してから `"$(cat <ファイル>)"` で渡す。`tickets list --assignee` に名前を指定すると、同じ表示名のメンバー全員のチケットを返す。
 
 **tickets create のデフォルト値:**
@@ -148,7 +150,7 @@ lt tickets list --table                               # テーブル表示
 lt tickets list --table --columns ticketNumber,title,state  # カラム指定
 ```
 
-利用可能なカラム: `id`, `ticketNumber`, `title`, `state`, `listType`, `point`, `projectKey`, `teamKey`, `ticketType`, `assignees`, `owner`
+利用可能なカラム: `id`, `ticketNumber`, `title`, `state`, `listType`, `point`, `projectKey`, `teamKey`, `ticketType`, `assignees`, `owner`, `tags`
 
 ### チーム
 

@@ -1715,6 +1715,8 @@ fn tickets_update_tag_already_attached_sends_no_put_and_prints_the_ticket() {
     out.assert_success();
     assert_eq!(server.count("PUT", &ticket_path()), 0);
     assert_eq!(out.json()["ticket"]["tagIds"], json!(["id-bug"]));
+    assert_eq!(out.json()["ticket"]["tags"], json!(["bug"]));
+    assert_eq!(server.count("GET", TAGS_PATH), 1);
 }
 
 #[test]
@@ -1839,4 +1841,172 @@ fn tickets_update_by_number_with_tags_and_assignee_fetches_the_ticket_once() {
     .assert_success();
     assert_eq!(put_body(&server), json!({"tag_ids": ["id-bug"]}));
     assert_eq!(server.count("GET", &path), 1);
+}
+
+const OPS_TAGS_PATH: &str = "/api/v1/teams/ops/projects/web/tags";
+const TAGGED_TICKETS_BODY: &str = r#"[
+  {"id":"t1","ticket_number":1,"title":"A","project_key":"web","team_key":"core","tag_ids":["id-ui","id-gone","id-bug"],"created_at":1},
+  {"id":"t2","ticket_number":2,"title":"B","project_key":"web","team_key":"core","tag_ids":["id-bug"]},
+  {"id":"t3","ticket_number":3,"title":"C","project_key":"web","team_key":"ops","tag_ids":["id-bug"]},
+  {"id":"t4","ticket_number":4,"title":"D","project_key":"web","team_key":"ops","tag_ids":["id-bug"]},
+  {"id":"t5","ticket_number":5,"title":"E","project_key":"empty","team_key":"core","tag_ids":[]}
+]"#;
+
+fn tagged_tickets_server() -> MockServer {
+    MockServer::start(vec![
+        Route::new("GET", "/api/v1/tickets").json(TAGGED_TICKETS_BODY),
+        Route::new("GET", TAGS_PATH).json(TAGS_BODY),
+        Route::new("GET", OPS_TAGS_PATH).json(r#"[{"id":"id-bug","name":"ops bug"}]"#),
+    ])
+}
+
+fn tag_list_requests(server: &MockServer) -> usize {
+    server
+        .requests()
+        .iter()
+        .filter(|r| r.path.ends_with("/tags"))
+        .count()
+}
+
+#[test]
+fn tickets_list_shows_tag_names_right_after_their_ids() {
+    let server = tagged_tickets_server();
+    let env = logged_in(&server);
+
+    let out = env.run(&["tickets", "list"]);
+    out.assert_success();
+    let json = out.json();
+
+    let keys: Vec<_> = json["tickets"][0].as_object().unwrap().keys().collect();
+    assert_eq!(keys[keys.len() - 3..], ["tagIds", "tags", "createdAt"]);
+    assert_eq!(
+        json["tickets"][0]["tagIds"],
+        json!(["id-ui", "id-gone", "id-bug"])
+    );
+    assert_eq!(
+        json["tickets"][0]["tags"],
+        json!(["frontend", "id-gone", "bug"])
+    );
+    assert_eq!(json["tickets"][2]["tags"], json!(["ops bug"]));
+    assert_eq!(json["tickets"][4]["tags"], json!([]));
+}
+
+#[test]
+fn tickets_list_fetches_tags_once_per_project_and_only_for_tagged_tickets() {
+    let server = tagged_tickets_server();
+    let env = logged_in(&server);
+
+    env.run(&["tickets", "list"]).assert_success();
+    assert_eq!(server.count("GET", TAGS_PATH), 1);
+    assert_eq!(server.count("GET", OPS_TAGS_PATH), 1);
+    assert_eq!(tag_list_requests(&server), 2);
+}
+
+#[test]
+fn tickets_list_without_a_tag_list_warns_once_per_project_and_keeps_the_ids() {
+    let server = MockServer::start(vec![
+        Route::new("GET", "/api/v1/tickets").json(TAGGED_TICKETS_BODY),
+        Route::new("GET", TAGS_PATH)
+            .status(403)
+            .json(r#"{"message":"forbidden"}"#),
+        Route::new("GET", OPS_TAGS_PATH)
+            .status(500)
+            .json(r#"{"message":"boom"}"#),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["tickets", "list"]);
+    out.assert_success();
+    let json = out.json();
+    for ticket in json["tickets"].as_array().unwrap() {
+        assert_eq!(ticket["tags"], ticket["tagIds"]);
+    }
+    for project in ["core/web", "ops/web"] {
+        let warning = format!("Could not fetch the tags of project {project}");
+        assert_eq!(out.stderr.matches(&warning).count(), 1, "{}", out.stderr);
+    }
+    assert_eq!(tag_list_requests(&server), 2);
+}
+
+#[test]
+fn tickets_list_table_shows_tags_only_when_the_column_is_chosen() {
+    let server = tagged_tickets_server();
+    let env = logged_in(&server);
+
+    let default = env.run(&["tickets", "list", "--table"]);
+    default.assert_success();
+    assert!(!default.stdout.contains("Tags"));
+    assert_eq!(tag_list_requests(&server), 0);
+
+    let chosen = env.run(&[
+        "tickets",
+        "list",
+        "--table",
+        "--columns",
+        "ticketNumber,tags",
+    ]);
+    chosen.assert_success();
+    let lines: Vec<_> = chosen.stdout.lines().map(str::trim_end).collect();
+    assert_eq!(lines[0], "#  Tags");
+    assert_eq!(lines[2], "1  frontend, id-gone, bug");
+    assert_eq!(lines[6], "5  -");
+}
+
+#[test]
+fn tickets_show_includes_tag_names() {
+    let server = tags_update_server(r#"["id-ui","id-bug"]"#);
+    let env = logged_in(&server);
+
+    let out = env.run(&["tickets", "show", TICKET_ID]);
+    out.assert_success();
+    assert_eq!(out.json()["ticket"]["tags"], json!(["frontend", "bug"]));
+}
+
+#[test]
+fn tickets_create_with_a_tag_prints_its_name_from_a_single_tag_fetch() {
+    let server = MockServer::start(vec![
+        Route::new("GET", TAGS_PATH).json(TAGS_BODY),
+        Route::new("POST", CREATE_PATH).json(&ticket_with_tags(r#"["id-bug"]"#)),
+    ]);
+
+    let out = create_with(&server, &["--tag", "bug"]);
+    out.assert_success();
+    assert_eq!(out.json()["ticket"]["tags"], json!(["bug"]));
+    assert_eq!(server.count("GET", TAGS_PATH), 1);
+}
+
+#[test]
+fn tickets_update_with_a_tag_prints_the_names_from_a_single_tag_fetch() {
+    let path = ticket_path();
+    let server = MockServer::start(vec![
+        Route::new("GET", &path).json(&ticket_with_tags(r#"["id-bug"]"#)),
+        Route::new("GET", TAGS_PATH).json(TAGS_BODY),
+        Route::new("PUT", &path).json(&ticket_with_tags(r#"["id-bug","id-ui"]"#)),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["tickets", "update", TICKET_ID, "--tag", "frontend"]);
+    out.assert_success();
+    assert_eq!(out.json()["ticket"]["tags"], json!(["bug", "frontend"]));
+    assert_eq!(server.count("GET", TAGS_PATH), 1);
+}
+
+#[test]
+fn tickets_update_succeeds_with_the_ids_when_the_tag_names_are_unavailable() {
+    let path = ticket_path();
+    let server = MockServer::start(vec![
+        Route::new("PUT", &path).json(&ticket_with_tags(r#"["id-bug"]"#)),
+        Route::new("GET", TAGS_PATH)
+            .status(500)
+            .json(r#"{"message":"boom"}"#),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["tickets", "update", TICKET_ID, "--title", "New"]);
+    out.assert_success();
+    assert_eq!(out.json()["ticket"]["tags"], json!(["id-bug"]));
+    assert!(
+        out.stderr
+            .contains("Could not fetch the tags of project core/web")
+    );
 }
