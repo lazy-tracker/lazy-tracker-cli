@@ -153,11 +153,17 @@ mod tests {
   "__internal__": { "migrations": { "version": "0.1.4" } }
 }"#;
 
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     fn setup() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let legacy = tmp.path().join("legacy/config.json");
         fs::create_dir_all(legacy.parent().unwrap()).unwrap();
         fs::write(&legacy, LEGACY).unwrap();
+        set_mode(&legacy, 0o600);
         (tmp, legacy)
     }
 
@@ -259,15 +265,10 @@ mod tests {
         assert!(!missing.exists());
     }
 
-    fn make_writable_by_group(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o664)).unwrap();
-    }
-
     #[test]
     fn a_legacy_file_others_can_write_is_not_migrated_and_stays_untouched() {
         let (tmp, legacy) = setup();
-        make_writable_by_group(&legacy);
+        set_mode(&legacy, 0o664);
         let before = fs::read_to_string(&legacy).unwrap();
         let store = MemoryStore::default();
         let settings_path = config_dir(&tmp).join("config.json");
