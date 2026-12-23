@@ -79,7 +79,7 @@ lt tickets delete <ticket-id-or-number> --force   # 確認スキップ
 
 **チケットの識別子:** UUID またはチケット番号（数字のみ）。チケット番号を使う場合は team/project の設定が必要。
 
-**チケットの URL:** `https://lazy-tracker.com/{teamKey}/{projectKey}?t={ticketNumber}`。`lt` の出力に URL は含まれないので、チケットへのリンクを書くときは、チケットの JSON にある同名のフィールドの値を当てはめる（`t` に入れるのは `ticketNumber` で、UUID の `id` ではない）。
+**チケットの URL:** `https://lazy-tracker.com/{teamKey}/{projectKey}?t={ticketNumber}`。`lt` の出力に URL は含まれないので、チケットへのリンクを書くときは、チケットの JSON にある同名のフィールドの値を当てはめる（`t` に入れるのは `ticketNumber` で、UUID の `id` ではない）。これは既定の API（`https://api.lazy-tracker.com`）を使っている場合の URL なので、API の宛先を変えている場合（`--api-url` を付けた、または `lt config` の API URL が既定と違う）は書かない。
 
 **state の値:** `unscheduled`, `created`, `started`, `finished`, `delivered`, `accepted`, `rejected`
 **list-type の値:** `done`, `current_backlog`, `icebox`（`tickets list` のフィルタ専用）
