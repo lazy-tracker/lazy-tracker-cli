@@ -2017,7 +2017,7 @@ fn comments_update_finds_the_team_through_the_ticket_of_the_comment() {
 }
 
 #[test]
-fn a_written_comment_is_reported_as_success_when_the_author_cannot_be_named() {
+fn a_written_comment_is_reported_as_success_before_a_failed_author_lookup() {
     let written = chat("c1", json!("u-alice")).to_string();
     let forbidden = |path: &str| {
         Route::new("GET", path)
@@ -2043,11 +2043,19 @@ fn a_written_comment_is_reported_as_success_when_the_author_cannot_be_named() {
         let server = MockServer::start(routes);
         let env = logged_in(&server);
 
-        for args in [["add", TICKET_ID], ["update", "c1"]] {
-            let out = env.run(&["comments", args[0], args[1], "-m", "hi"]);
+        for (command, target, success) in [
+            ("add", TICKET_ID, "Comment added"),
+            ("update", "c1", "Comment updated"),
+        ] {
+            let out = env.run(&["comments", command, target, "-m", "hi"]);
             out.assert_success();
             assert_author_follows_the_id(&out.json()["comment"], "u-alice");
             assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.stderr);
+            assert!(
+                out.stderr.find(success).unwrap() < out.stderr.find(warning).unwrap(),
+                "{}",
+                out.stderr
+            );
         }
     }
 }

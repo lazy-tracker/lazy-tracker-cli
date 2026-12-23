@@ -160,8 +160,7 @@ impl Directory {
         annotated_with(ticket, members)
     }
 
-    /// The members to name the authors of one ticket's comments with. Like
-    /// `annotated`, this never fails the command.
+    /// Every comment must belong to the same ticket: the team is looked up once.
     pub fn for_comments(
         &mut self,
         ctx: &Context,

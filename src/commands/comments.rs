@@ -81,8 +81,10 @@ fn add(ctx: &Context, target: &TicketTarget, message: &str) -> Result<(), CliErr
     ctx.ui.update_spinner("Adding comment...");
     let comment = endpoints::create_chat(ctx, &ticket_id, message)
         .inspect_err(|_| ctx.ui.fail_spinner("Failed to add comment"))?;
-    let comment = with_author(ctx, scope.as_ref(), comment);
+    // Not after naming the author: interrupting a slow lookup would look like
+    // a failed post, and running the command again would post it twice.
     ctx.ui.succeed_spinner("Comment added");
+    let comment = with_author(ctx, scope.as_ref(), comment);
 
     let mut output = scope_fields(scope.as_ref());
     output.insert("ticketId".into(), Value::String(ticket_id));
@@ -98,8 +100,8 @@ fn update(ctx: &Context, chat_id: &str, message: &str) -> Result<(), CliError> {
         "Failed to update comment",
         || endpoints::update_chat(ctx, chat_id, message),
     )?;
-    let comment = with_author(ctx, None, comment);
     ctx.ui.succeed_spinner("Comment updated");
+    let comment = with_author(ctx, None, comment);
 
     print_json(&json!({ "comment": comment }));
     Ok(())
