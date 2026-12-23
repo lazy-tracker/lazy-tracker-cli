@@ -1,4 +1,5 @@
-//! Tickets carry user IDs only; display names come from the member lists.
+//! Tickets and comments carry user IDs only; display names come from the
+//! member lists.
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,16 +42,19 @@ fn display_name<'a>(members: &'a [Member], user_id: &str) -> Option<&'a str> {
         .filter(|name| !name.is_empty())
 }
 
-/// The IDs are kept next to the names for scripts that already read them;
 /// IDs without a known member are passed through as they are.
+fn name_or_id(members: &[Member], id: &Value) -> Value {
+    id.as_str()
+        .and_then(|id| display_name(members, id))
+        .map_or_else(|| id.clone(), Value::from)
+}
+
+/// The IDs are kept next to the names for scripts that already read them.
 pub fn annotated_with(ticket: Value, members: &[Member]) -> Value {
     let Value::Object(fields) = ticket else {
         return ticket;
     };
-    let name = |id: &Value| match id.as_str() {
-        Some(id) => Value::String(display_name(members, id).unwrap_or(id).to_owned()),
-        None => id.clone(),
-    };
+    let name = |id: &Value| name_or_id(members, id);
     let mut assignees = fields
         .get("assigneeIds")
         .and_then(Value::as_array)
@@ -70,6 +74,35 @@ pub fn annotated_with(ticket: Value, members: &[Member]) -> Value {
         }
     }
     Value::Object(annotated)
+}
+
+pub fn comment_annotated_with(mut comment: Value, members: &[Member]) -> Value {
+    let Some(fields) = comment.as_object_mut() else {
+        return comment;
+    };
+    let Some(user) = fields.get("userId").map(|id| name_or_id(members, id)) else {
+        return comment;
+    };
+    fields.shift_remove("user");
+    let after_id = fields.keys().take_while(|key| *key != "userId").count() + 1;
+    fields.shift_insert(after_id, "user".to_owned(), user);
+    comment
+}
+
+fn has_author(comment: &Value) -> bool {
+    comment.get("userId").is_some_and(Value::is_string)
+}
+
+fn team_of_commented_ticket(ctx: &Context, comment: &Value) -> Result<String, CliError> {
+    let ticket_id = comment
+        .get("ticketId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| CliError::usage("The server returned a comment without its ticket"))?;
+    endpoints::ticket(ctx, ticket_id)?
+        .get("teamKey")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| CliError::usage("The server returned a ticket without its team"))
 }
 
 fn has_user_ids(ticket: &Value) -> bool {
@@ -125,6 +158,32 @@ impl Directory {
             .and_then(|team| self.team_or_warn(ctx, &team))
             .unwrap_or_default();
         annotated_with(ticket, members)
+    }
+
+    /// The members to name the authors of one ticket's comments with. Like
+    /// `annotated`, this never fails the command.
+    pub fn for_comments(
+        &mut self,
+        ctx: &Context,
+        team: Option<&str>,
+        comments: &[Value],
+    ) -> &[Member] {
+        let Some(comment) = comments.iter().find(|comment| has_author(comment)) else {
+            return &[];
+        };
+        let team = match team {
+            Some(team) => team.to_owned(),
+            None => match team_of_commented_ticket(ctx, comment) {
+                Ok(team) => team,
+                Err(err) => {
+                    ctx.ui.warn(&style::strip_controls(&format!(
+                        "Could not determine the team of the commented ticket ({err}). User IDs are shown unresolved."
+                    )));
+                    return &[];
+                }
+            },
+        };
+        self.team_or_warn(ctx, &team).unwrap_or_default()
     }
 
     pub fn filter_ids(
@@ -338,6 +397,44 @@ mod tests {
         let ticket = json!({"id": "t"});
         let ticket = annotated_with(ticket, &[member("u1", "Alice")]);
         assert_eq!(ticket, json!({"id": "t"}));
+    }
+
+    #[test]
+    fn a_comment_gets_the_author_name_right_after_the_id_and_keeps_the_id() {
+        let comment = json!({"id": "c", "userId": "u1", "message": "hi"});
+        assert_eq!(
+            comment_annotated_with(comment, &[member("u1", "Alice")]).to_string(),
+            r#"{"id":"c","userId":"u1","user":"Alice","message":"hi"}"#
+        );
+    }
+
+    #[test]
+    fn a_comment_without_a_known_author_shows_the_id_or_null() {
+        let members = [member("blank", "")];
+        for id in [json!("gone"), json!("blank"), Value::Null] {
+            let comment = comment_annotated_with(json!({"userId": id}), &members);
+            assert_eq!(comment, json!({"userId": id, "user": id}));
+        }
+    }
+
+    #[test]
+    fn the_author_name_replaces_a_user_sent_by_the_server_wherever_it_is() {
+        for comment in [
+            json!({"user": 1, "userId": "u1", "z": 1}),
+            json!({"userId": "u1", "z": 1, "user": 1}),
+        ] {
+            assert_eq!(
+                comment_annotated_with(comment, &[member("u1", "Alice")]).to_string(),
+                r#"{"userId":"u1","user":"Alice","z":1}"#
+            );
+        }
+    }
+
+    #[test]
+    fn a_comment_without_a_user_id_field_is_left_as_it_is() {
+        for comment in [json!({"id": "c"}), json!("c")] {
+            assert_eq!(comment_annotated_with(comment.clone(), &[]), comment);
+        }
     }
 
     #[test]
