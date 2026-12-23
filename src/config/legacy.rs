@@ -267,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn a_legacy_file_others_can_write_is_not_migrated_and_stays_untouched() {
+    fn a_group_writable_legacy_file_is_not_migrated_and_stays_untouched() {
         let (tmp, legacy) = setup();
         set_mode(&legacy, 0o664);
         let before = fs::read_to_string(&legacy).unwrap();
