@@ -44,7 +44,7 @@ jobs:
     strategy:
       matrix:
         # TODO: Revisit runner labels after the GHEC migration; hosted runner names may change.
-        os: [*linux_x64, &macos macos-14]
+        os: [*linux_x64, &macos macos-26]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
