@@ -283,6 +283,30 @@ mod tests {
     }
 
     #[test]
+    fn a_legacy_file_others_can_only_read_is_migrated() {
+        let (tmp, legacy) = setup();
+        set_mode(&legacy, 0o644);
+        let store = MemoryStore::default();
+
+        let outcome = migrate_tokens(&legacy, &config_dir(&tmp), &store).unwrap();
+        assert!(matches!(outcome, TokenMigration::Moved));
+        assert_eq!(store.current().unwrap().access_token, "a");
+    }
+
+    #[test]
+    fn a_legacy_file_writable_only_by_other_users_is_refused_and_stays_untouched() {
+        let (tmp, legacy) = setup();
+        set_mode(&legacy, 0o602);
+        let before = fs::read_to_string(&legacy).unwrap();
+        let store = MemoryStore::default();
+
+        assert!(migrate_tokens(&legacy, &config_dir(&tmp), &store).is_err());
+        assert!(remove_tokens(&legacy, &config_dir(&tmp)).is_err());
+        assert_eq!(store.current(), None);
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), before);
+    }
+
+    #[test]
     fn a_legacy_file_belonging_to_another_uid_is_not_trusted() {
         let (_tmp, legacy) = setup();
         let meta = fs::metadata(&legacy).unwrap();
