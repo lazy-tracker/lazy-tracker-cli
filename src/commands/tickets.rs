@@ -16,6 +16,7 @@ use crate::output::json::{print_json, print_stdout};
 use crate::output::prompt::{confirm, ensure_can_confirm};
 use crate::output::style;
 use crate::output::table::{Header, render};
+use crate::tag_names::TagDirectory;
 use crate::tag_ref;
 use crate::ticket_ref::{self, is_ticket_number, scope_fields};
 
@@ -37,6 +38,19 @@ const UPDATE_STATES: [&str; 6] = [
     "accepted",
     "rejected",
 ];
+
+#[derive(Default)]
+struct Names {
+    members: Directory,
+    tags: TagDirectory,
+}
+
+impl Names {
+    fn annotated(&mut self, ctx: &Context, ticket: Value) -> Value {
+        let ticket = self.members.annotated(ctx, ticket);
+        self.tags.annotated(ctx, ticket)
+    }
+}
 
 pub fn run(ctx: &Context, command: TicketsCommand) -> Result<(), CliError> {
     match command {
@@ -89,7 +103,7 @@ fn list(ctx: &Context, args: &TicketsListArgs) -> Result<(), CliError> {
         .filter(|t| matches(t, "state", &args.state) && matches(t, "listType", &args.list_type))
         .collect();
 
-    let mut directory = Directory::default();
+    let mut names = Names::default();
     if let Some(raw) = &args.assignee {
         let teams = match (&resolved, args.team.as_deref()) {
             (Some(tp), _) => vec![tp.team.clone()],
@@ -106,7 +120,7 @@ fn list(ctx: &Context, args: &TicketsListArgs) -> Result<(), CliError> {
             ctx,
             "Resolving assignees...",
             "Failed to resolve assignees",
-            || directory.filter_ids(ctx, raw, &teams),
+            || names.members.filter_ids(ctx, raw, &teams),
         )?;
         tickets.retain(|t| {
             t.get("assigneeIds")
@@ -122,13 +136,21 @@ fn list(ctx: &Context, args: &TicketsListArgs) -> Result<(), CliError> {
         Some(cols) => cols.split(',').map(|c| c.trim().to_owned()).collect(),
         None => DEFAULT_COLUMNS.map(str::to_owned).to_vec(),
     });
-    let shows_names = columns
-        .as_ref()
-        .is_none_or(|cols| cols.iter().any(|c| c == "assignees" || c == "owner"));
-    if shows_names {
+    let shows = |wanted: &[&str]| {
+        columns
+            .as_ref()
+            .is_none_or(|cols| cols.iter().any(|c| wanted.contains(&c.as_str())))
+    };
+    if shows(&["assignees", "owner"]) {
         tickets = tickets
             .into_iter()
-            .map(|ticket| directory.annotated(ctx, ticket))
+            .map(|ticket| names.members.annotated(ctx, ticket))
+            .collect();
+    }
+    if shows(&["tags"]) {
+        tickets = tickets
+            .into_iter()
+            .map(|ticket| names.tags.annotated(ctx, ticket))
             .collect();
     }
     ctx.ui
@@ -159,6 +181,7 @@ fn column_label(column: &str) -> &str {
         "ticketType" => "Type",
         "assignees" => "Assignees",
         "owner" => "Owner",
+        "tags" => "Tags",
         other => other,
     }
 }
@@ -177,7 +200,7 @@ fn column_value(ticket: &Value, column: &str) -> String {
             None | Some(Value::Null) => "-".to_owned(),
             Some(_) => text(ticket, "point"),
         },
-        "assignees" => match ticket.get("assignees").and_then(Value::as_array) {
+        "assignees" | "tags" => match ticket.get(column).and_then(Value::as_array) {
             Some(names) if !names.is_empty() => names
                 .iter()
                 .map(|n| n.as_str().map_or_else(|| n.to_string(), str::to_owned))
@@ -218,7 +241,7 @@ fn show(ctx: &Context, target: &TicketTarget) -> Result<(), CliError> {
                 target.project.as_deref(),
             )
         })?;
-    let ticket = Directory::default().annotated(ctx, ticket);
+    let ticket = Names::default().annotated(ctx, ticket);
     ctx.ui.succeed_spinner("Ticket loaded");
 
     let mut output = scope_fields(scope.as_ref());
@@ -275,6 +298,7 @@ fn create(ctx: &Context, args: TicketsCreateArgs) -> Result<(), CliError> {
     })?;
     ticket_ref::announce_file_scope(ctx, &scope);
 
+    let mut names = Names::default();
     let ticket = with_spinner(ctx, "Creating ticket...", "Failed to create ticket", || {
         one_of(&args.ticket_type, &CREATE_TYPES, "Invalid ticket type")?;
         one_of(&args.state, &CREATE_STATES, "Invalid initial state")?;
@@ -297,7 +321,10 @@ fn create(ctx: &Context, args: TicketsCreateArgs) -> Result<(), CliError> {
         let tag_ids = if args.tags.is_empty() {
             Vec::new()
         } else {
-            tag_ref::resolve_tag_ids(ctx, &scope.team, &scope.project, &args.tags)?
+            tag_ref::match_tag_ids(
+                names.tags.project(ctx, &scope.team, &scope.project)?,
+                &args.tags,
+            )?
         };
 
         let assignee_ids = match &args.assignee {
@@ -329,7 +356,7 @@ fn create(ctx: &Context, args: TicketsCreateArgs) -> Result<(), CliError> {
             anchor,
         };
         let ticket = endpoints::create_ticket(ctx, &scope.team, &scope.project, &request)?;
-        Ok(Directory::default().annotated(ctx, ticket))
+        Ok(names.annotated(ctx, ticket))
     })?;
     ctx.ui.succeed_spinner("Ticket created");
 
@@ -475,6 +502,7 @@ fn apply_tag_changes(current: &[String], add: &[String], remove: &[String]) -> O
 /// Tags are looked up in the ticket's own project for the same reason as assignees.
 fn ticket_tag_ids(
     ctx: &Context,
+    directory: &mut TagDirectory,
     ticket: &Value,
     args: &TicketsUpdateArgs,
 ) -> Result<Option<Vec<String>>, CliError> {
@@ -489,9 +517,9 @@ fn ticket_tag_ids(
         })
         .ok_or_else(|| CliError::usage("The server returned a ticket without its tags"))?;
 
-    let tags = endpoints::tags(ctx, &team, &project)?;
-    let add = tag_ref::match_tag_ids(&tags, &args.tags)?;
-    let remove = tag_ref::match_tag_ids(&tags, &args.remove_tags)?;
+    let tags = directory.project(ctx, &team, &project)?;
+    let add = tag_ref::match_tag_ids(tags, &args.tags)?;
+    let remove = tag_ref::match_tag_ids(tags, &args.remove_tags)?;
     if let Some(id) = add.iter().find(|id| remove.contains(id)) {
         return Err(CliError::usage(format!(
             "--tag and --remove-tag both resolve to the tag {}",
@@ -538,9 +566,10 @@ fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
         )?,
         _ => Vec::new(),
     };
+    let mut names = Names::default();
     if changes_tags && let Some(ticket) = &current {
         let tag_ids = with_spinner(ctx, "Resolving tags...", "Failed to resolve tags", || {
-            ticket_tag_ids(ctx, ticket, &args)
+            ticket_tag_ids(ctx, &mut names.tags, ticket, &args)
         })?;
         if let Some(tag_ids) = tag_ids {
             request.get_or_insert_default().tag_ids = Some(tag_ids);
@@ -552,7 +581,7 @@ fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
         && let Some(ticket) = current
     {
         ctx.ui.succeed_spinner("Ticket already up to date");
-        print_json(&json!({ "ticket": Directory::default().annotated(ctx, ticket) }));
+        print_json(&json!({ "ticket": names.annotated(ctx, ticket) }));
         return Ok(());
     }
 
@@ -587,7 +616,7 @@ fn update(ctx: &Context, args: TicketsUpdateArgs) -> Result<(), CliError> {
             }),
         }
     })?;
-    let ticket = Directory::default().annotated(ctx, ticket);
+    let ticket = names.annotated(ctx, ticket);
     ctx.ui.succeed_spinner("Ticket updated");
 
     print_json(&json!({ "ticket": ticket }));

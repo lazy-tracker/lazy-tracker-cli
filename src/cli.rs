@@ -183,7 +183,7 @@ pub struct TicketsListArgs {
     /// Display as table instead of JSON
     #[arg(long)]
     pub table: bool,
-    /// Comma-separated columns for table (default: ticketNumber,title,state,projectKey,teamKey,assignees; also: id,listType,point,ticketType,owner)
+    /// Comma-separated columns for table (default: ticketNumber,title,state,projectKey,teamKey,assignees; also: id,listType,point,ticketType,owner,tags)
     #[arg(long, value_name = "COLS")]
     pub columns: Option<String>,
 }

@@ -2,8 +2,6 @@
 
 use serde_json::Value;
 
-use crate::api::endpoints;
-use crate::context::Context;
 use crate::error::CliError;
 use crate::output::style;
 
@@ -75,15 +73,6 @@ pub fn match_tag_ids(tags: &[Value], inputs: &[String]) -> Result<Vec<String>, C
         "Unknown tag: {}. {hint}",
         unknown.join(", ")
     )))
-}
-
-pub fn resolve_tag_ids(
-    ctx: &Context,
-    team: &str,
-    project: &str,
-    inputs: &[String],
-) -> Result<Vec<String>, CliError> {
-    match_tag_ids(&endpoints::tags(ctx, team, project)?, inputs)
 }
 
 #[cfg(test)]
