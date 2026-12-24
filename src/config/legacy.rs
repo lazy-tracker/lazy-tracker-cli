@@ -153,11 +153,18 @@ mod tests {
   "__internal__": { "migrations": { "version": "0.1.4" } }
 }"#;
 
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     fn setup() -> (tempfile::TempDir, PathBuf) {
         let tmp = tempfile::tempdir().unwrap();
         let legacy = tmp.path().join("legacy/config.json");
         fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        set_mode(legacy.parent().unwrap(), 0o700);
         fs::write(&legacy, LEGACY).unwrap();
+        set_mode(&legacy, 0o600);
         (tmp, legacy)
     }
 
@@ -259,15 +266,10 @@ mod tests {
         assert!(!missing.exists());
     }
 
-    fn make_writable_by_group(path: &Path) {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o664)).unwrap();
-    }
-
     #[test]
-    fn a_legacy_file_others_can_write_is_not_migrated_and_stays_untouched() {
+    fn a_group_writable_legacy_file_is_not_migrated_and_stays_untouched() {
         let (tmp, legacy) = setup();
-        make_writable_by_group(&legacy);
+        set_mode(&legacy, 0o664);
         let before = fs::read_to_string(&legacy).unwrap();
         let store = MemoryStore::default();
         let settings_path = config_dir(&tmp).join("config.json");
@@ -278,6 +280,30 @@ mod tests {
         assert!(!has_tokens(&legacy, &config_dir(&tmp)));
         assert_eq!(store.current(), None);
         assert!(!settings_path.exists());
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), before);
+    }
+
+    #[test]
+    fn a_legacy_file_others_can_only_read_is_migrated() {
+        let (tmp, legacy) = setup();
+        set_mode(&legacy, 0o644);
+        let store = MemoryStore::default();
+
+        let outcome = migrate_tokens(&legacy, &config_dir(&tmp), &store).unwrap();
+        assert!(matches!(outcome, TokenMigration::Moved));
+        assert_eq!(store.current().unwrap().access_token, "a");
+    }
+
+    #[test]
+    fn a_legacy_file_writable_only_by_other_users_is_refused_and_stays_untouched() {
+        let (tmp, legacy) = setup();
+        set_mode(&legacy, 0o602);
+        let before = fs::read_to_string(&legacy).unwrap();
+        let store = MemoryStore::default();
+
+        assert!(migrate_tokens(&legacy, &config_dir(&tmp), &store).is_err());
+        assert!(remove_tokens(&legacy, &config_dir(&tmp)).is_err());
+        assert_eq!(store.current(), None);
         assert_eq!(fs::read_to_string(&legacy).unwrap(), before);
     }
 
