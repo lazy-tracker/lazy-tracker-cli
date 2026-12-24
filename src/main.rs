@@ -14,6 +14,7 @@ mod output;
 mod skills;
 mod tag_ref;
 mod ticket_ref;
+mod user_agent;
 
 #[cfg(test)]
 #[path = "../tests/support/server.rs"]

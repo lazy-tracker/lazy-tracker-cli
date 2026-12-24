@@ -197,7 +197,7 @@ fn http_agent() -> ureq::Agent {
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_global(Some(Duration::from_secs(30)))
-        .user_agent(format!("lt/{}", env!("CARGO_PKG_VERSION")))
+        .user_agent(crate::user_agent::user_agent())
         .build()
         .into()
 }

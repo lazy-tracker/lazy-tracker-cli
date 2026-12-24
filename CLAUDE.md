@@ -23,7 +23,7 @@ cargo clippy --all-targets --locked -- -D warnings
 cargo build --release --locked       # target/release/lt
 ```
 
-CI（`.github/workflows/ci.yaml`）は ubuntu / macOS で fmt → clippy → test → release build の順に実行する．pre-commit フックは置いていないので，コミット前に上の fmt / clippy / test を手元で通すこと．Linux 専用コード（`src/auth/store/secret_service.rs`）は macOS ではコンパイルされないので，触ったら Linux（Docker の `rust:<toolchain の版>` イメージなど）で clippy / test を通す．
+CI（`.github/workflows/ci.yaml`）は ubuntu / macOS で fmt → clippy → test → release build の順に実行する．pre-commit フックは置いていないので，コミット前に上の fmt / clippy / test を手元で通すこと．Linux 専用コード（`cfg(target_os = "linux")` の部分．`src/auth/store/secret_service.rs`，`src/user_agent.rs` の `os_label` / `read_os_release` など）は macOS ではコンパイルされないので，触ったら Linux（Docker の `rust:<toolchain の版>` イメージなど）で clippy / test を通す．
 
 ## アーキテクチャ
 
@@ -32,7 +32,7 @@ CI（`.github/workflows/ci.yaml`）は ubuntu / macOS で fmt → clippy → tes
 - **API クライアント**（`src/api/`）: 24 operation を `endpoints.rs` に手書きしている（OpenAPI からの生成はしない）．レスポンスは `serde_json::Value` のまま `case.rs` でキーを再帰的に camelize して出力する（`humps` 2.0.1 互換．型付き struct にするとサーバーが足したフィールドが消え，stdout の契約が変わる）．`serde_json` の `preserve_order` でキー順はサーバーどおり．リクエストボディは snake_case の struct から直接組む．`client.rs` の `call` が:
   - 非 2xx を `CliError::Api{status, body}`（メッセージはボディの `message` → `error` → `Request failed with status N`），通信失敗を `Network` に変換．
   - 401 を受けたら 1 回だけリフレッシュして再送する．再送も 401 ならエラーにするが**トークンは破棄しない**．
-  - パスセグメントは `url` で percent-encode．接続 10 秒 / 全体 30 秒のタイムアウト，`User-Agent: lt/<version>`．
+  - パスセグメントは `url` で percent-encode．接続 10 秒 / 全体 30 秒のタイムアウト，`User-Agent: lt/<version> (<OS とバージョン>; <arch>)`．User-Agent は `src/user_agent.rs` が組み立て，OS のバージョンが取れなければ OS の種類だけにする（エラーにも警告にもしない）．ホスト名は利用者名を含みうるので載せない．
 - **認証**（`src/auth/`）: OAuth 2.0 Device Authorization Grant（`device_flow.rs`，public client で secret なし，`slow_down` は以後の間隔に累積）．
   - `session.rs`: 期限切れ（60 秒前倒し）ならリフレッシュ．リフレッシュとトークンの書き換え（login / logout）はすべて `<config_dir>/auth.lock` の排他ロック（`std::fs::File::lock`）の中で行い，ロック取得後に再読込して他プロセスの更新を再利用する（リフレッシュトークンのローテーション競合対策）．
   - トークンを破棄するのはリフレッシュが **401 または 400 `invalid_grant`** のときだけ．429 / 5xx / 通信失敗 / その他の 4xx では保持する（その他の 4xx と「再送も 401」の案内は `lt auth login --force`）．

@@ -634,6 +634,39 @@ fn concurrent_processes_with_an_expired_token_refresh_only_once() {
 }
 
 #[test]
+fn every_request_carries_the_os_and_architecture_in_the_user_agent() {
+    let server = MockServer::start(vec![
+        Route::new("POST", TOKEN_PATH)
+            .json(r#"{"access_token":"fresh","refresh_token":"refresh-2","expires_in":3600,"scope":"read write"}"#),
+        Route::new("GET", "/api/v1/tickets").json(TICKETS_BODY),
+    ]);
+    let env = TestEnv::new(&server.url());
+    env.write_tokens("refresh-1", 0);
+
+    env.run(&["tickets", "list"]).assert_success();
+
+    assert_eq!(server.count("POST", TOKEN_PATH), 1);
+    assert_eq!(server.count("GET", "/api/v1/tickets"), 1);
+    for request in server.requests() {
+        let value = request.header("user-agent").unwrap();
+        let context = format!("{} {}: {value}", request.method, request.path);
+        let os = value
+            .strip_prefix(concat!("lt/", env!("CARGO_PKG_VERSION"), " ("))
+            .and_then(|rest| rest.strip_suffix(&format!("; {})", std::env::consts::ARCH)))
+            .expect(&context);
+        assert!(!os.is_empty(), "{context}");
+        // Not checked on Linux: the name there is whatever the host's os-release says.
+        if cfg!(target_os = "macos") {
+            let version = os.strip_prefix("macOS ").expect(&context);
+            assert!(
+                !version.is_empty() && version.bytes().all(|b| b.is_ascii_digit() || b == b'.'),
+                "{context}"
+            );
+        }
+    }
+}
+
+#[test]
 fn auth_status_without_a_login_reports_not_authenticated() {
     let env = TestEnv::new("https://api.example.com");
     let out = env.run(&["auth", "status"]);
