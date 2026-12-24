@@ -313,6 +313,8 @@ lt comments delete <chat-id> --force
 
 `list` / `add` はチケット ID (UUID) のほかにチケット番号も受け付ける。チケット番号はプロジェクト内でのみ一意なため、`--team` / `--project` または `.lazy-tracker.json` による team/project の解決が必要になる。`update` / `delete` はチケットではなくコメント ID (`<chat-id>`) を対象とするため、番号指定はできない。
 
+`list` / `add` / `update` の JSON では、`userId` の直後に `user`（投稿者の表示名）を付ける。`userId` はそのまま残り、`userId` が `null` なら `user` も `null` になる。表示名はチケットのチームのメンバー一覧から引く。一覧に無い ID（チームを抜けたユーザーなど）はそのまま表示し、チケットのチームやメンバー一覧を取得できなかった場合は stderr に警告を出して ID をそのまま表示する。表示名は重複しうるので、投稿者を区別するときは `userId` を使う。
+
 ### スキル（コーディングエージェント連携）
 
 `lt skills` コマンドで、コーディングエージェント（Claude Code, Codex, Copilot, Cursor）に `lt` を利用したチケット管理のスキルをインストールすることができる。具体的には、コマンドの使い方やチケット駆動開発のワークフローを理解できるようになる。

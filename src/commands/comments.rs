@@ -3,8 +3,10 @@ use serde_json::{Value, json};
 use crate::api::endpoints;
 use crate::cli::{CommentsCommand, TicketTarget};
 use crate::commands::with_spinner;
+use crate::config::project_file::TeamProject;
 use crate::context::Context;
 use crate::error::CliError;
+use crate::members::{Directory, comment_annotated_with};
 use crate::output::json::print_json;
 use crate::output::prompt::confirm;
 use crate::ticket_ref::{self, scope_fields};
@@ -21,30 +23,44 @@ pub fn run(ctx: &Context, command: CommentsCommand) -> Result<(), CliError> {
 fn resolve(
     ctx: &Context,
     target: &TicketTarget,
-) -> Result<(String, serde_json::Map<String, Value>), CliError> {
-    let (ticket_id, scope) = ticket_ref::resolve_ticket_id(
+) -> Result<(String, Option<TeamProject>), CliError> {
+    ticket_ref::resolve_ticket_id(
         ctx,
         &target.ticket,
         target.team.as_deref(),
         target.project.as_deref(),
-    )?;
-    Ok((ticket_id, scope_fields(scope.as_ref())))
+    )
+}
+
+fn with_author(ctx: &Context, scope: Option<&TeamProject>, comment: Value) -> Value {
+    let mut directory = Directory::default();
+    let team = scope.map(|scope| scope.team.as_str());
+    let members = directory.for_comments(ctx, team, std::slice::from_ref(&comment));
+    comment_annotated_with(comment, members)
 }
 
 fn list(ctx: &Context, target: &TicketTarget) -> Result<(), CliError> {
-    let (ticket_id, mut output, chats) = with_spinner(
+    let (ticket_id, scope, chats) = with_spinner(
         ctx,
         "Fetching comments...",
         "Failed to fetch comments",
         || {
-            let (ticket_id, output) = resolve(ctx, target)?;
+            let (ticket_id, scope) = resolve(ctx, target)?;
             let chats = endpoints::chats(ctx, &ticket_id)?;
-            Ok((ticket_id, output, chats))
+            Ok((ticket_id, scope, chats))
         },
     )?;
+    let mut directory = Directory::default();
+    let team = scope.as_ref().map(|scope| scope.team.as_str());
+    let members = directory.for_comments(ctx, team, &chats);
+    let chats: Vec<Value> = chats
+        .into_iter()
+        .map(|chat| comment_annotated_with(chat, members))
+        .collect();
     ctx.ui
         .succeed_spinner(&format!("Found {} comment(s)", chats.len()));
 
+    let mut output = scope_fields(scope.as_ref());
     output.insert("ticketId".into(), Value::String(ticket_id));
     output.insert("count".into(), json!(chats.len()));
     output.insert("comments".into(), Value::Array(chats));
@@ -55,7 +71,7 @@ fn list(ctx: &Context, target: &TicketTarget) -> Result<(), CliError> {
 fn add(ctx: &Context, target: &TicketTarget, message: &str) -> Result<(), CliError> {
     // Resolution failures get their own failure line so a failed lookup is
     // never read as "the comment may have been posted".
-    let (ticket_id, mut output) = with_spinner(
+    let (ticket_id, scope) = with_spinner(
         ctx,
         "Resolving ticket...",
         "Failed to resolve ticket",
@@ -65,8 +81,12 @@ fn add(ctx: &Context, target: &TicketTarget, message: &str) -> Result<(), CliErr
     ctx.ui.update_spinner("Adding comment...");
     let comment = endpoints::create_chat(ctx, &ticket_id, message)
         .inspect_err(|_| ctx.ui.fail_spinner("Failed to add comment"))?;
+    // Not after naming the author: interrupting a slow lookup would look like
+    // a failed post, and running the command again would post it twice.
     ctx.ui.succeed_spinner("Comment added");
+    let comment = with_author(ctx, scope.as_ref(), comment);
 
+    let mut output = scope_fields(scope.as_ref());
     output.insert("ticketId".into(), Value::String(ticket_id));
     output.insert("comment".into(), comment);
     print_json(&Value::Object(output));
@@ -81,6 +101,7 @@ fn update(ctx: &Context, chat_id: &str, message: &str) -> Result<(), CliError> {
         || endpoints::update_chat(ctx, chat_id, message),
     )?;
     ctx.ui.succeed_spinner("Comment updated");
+    let comment = with_author(ctx, None, comment);
 
     print_json(&json!({ "comment": comment }));
     Ok(())

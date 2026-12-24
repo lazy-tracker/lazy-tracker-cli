@@ -1840,3 +1840,222 @@ fn tickets_update_by_number_with_tags_and_assignee_fetches_the_ticket_once() {
     assert_eq!(put_body(&server), json!({"tag_ids": ["id-bug"]}));
     assert_eq!(server.count("GET", &path), 1);
 }
+
+const CORE_MEMBERS_PATH: &str = "/api/v1/teams/core/members";
+const BY_NUMBER_PATH: &str = "/api/v1/teams/core/projects/web/tickets/by-number/7";
+const CHAT_PATH: &str = "/api/v1/chats/c1";
+
+fn chats_path() -> String {
+    format!("/api/v1/tickets/{TICKET_ID}/chats")
+}
+
+fn chat(id: &str, user_id: Value) -> Value {
+    json!({
+        "id": id, "ticket_id": TICKET_ID, "user_id": user_id,
+        "message": "hi", "created_at": 1, "updated_at": 2
+    })
+}
+
+fn chats_body() -> String {
+    json!([
+        chat("c1", json!("u-alice")),
+        chat("c2", json!("u-bob")),
+        chat("c3", json!("u-gone")),
+        chat("c4", Value::Null),
+        chat("c5", json!("u-alice")),
+    ])
+    .to_string()
+}
+
+fn commented_ticket() -> Route {
+    Route::new("GET", &ticket_path())
+        .json(&json!({"id": TICKET_ID, "team_key": "core"}).to_string())
+}
+
+fn core_members() -> Route {
+    Route::new("GET", CORE_MEMBERS_PATH).json(CORE_MEMBERS_BODY)
+}
+
+fn assert_author_follows_the_id(comment: &Value, user: &str) {
+    let keys: Vec<_> = comment.as_object().unwrap().keys().collect();
+    assert_eq!(
+        keys,
+        [
+            "id",
+            "ticketId",
+            "userId",
+            "user",
+            "message",
+            "createdAt",
+            "updatedAt"
+        ]
+    );
+    assert_eq!(comment["userId"], "u-alice");
+    assert_eq!(comment["user"], user);
+}
+
+#[test]
+fn comments_list_by_uuid_names_authors_from_one_ticket_and_one_member_fetch() {
+    let server = MockServer::start(vec![
+        Route::new("GET", &chats_path()).json(&chats_body()),
+        commented_ticket(),
+        core_members(),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["comments", "list", TICKET_ID]);
+    out.assert_success();
+    let json = out.json();
+    let comments = json["comments"].as_array().unwrap();
+    assert_author_follows_the_id(&comments[0], "Alice");
+    let users: Vec<_> = comments.iter().map(|c| c["user"].clone()).collect();
+    assert_eq!(
+        json!(users),
+        json!(["Alice", "Bob", "u-gone", null, "Alice"])
+    );
+    assert_eq!(comments[2]["userId"], "u-gone");
+    assert_eq!(comments[3]["userId"], Value::Null);
+    assert_eq!(server.count("GET", &ticket_path()), 1);
+    assert_eq!(server.count("GET", CORE_MEMBERS_PATH), 1);
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[test]
+fn comments_list_by_number_takes_the_team_from_the_number_lookup() {
+    let server = MockServer::start(vec![
+        Route::new("GET", BY_NUMBER_PATH).json(&json!({"id": TICKET_ID}).to_string()),
+        Route::new("GET", &chats_path()).json(&chats_body()),
+        core_members(),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["comments", "list", "7", "-t", "core", "-p", "web"]);
+    out.assert_success();
+    assert_author_follows_the_id(&out.json()["comments"][0], "Alice");
+    assert_eq!(server.count("GET", &ticket_path()), 0);
+    assert_eq!(server.requests().len(), 3);
+}
+
+#[test]
+fn comments_list_without_any_author_fetches_no_names() {
+    for body in [json!([]), json!([chat("c1", Value::Null)])] {
+        let server = MockServer::start(vec![
+            Route::new("GET", &chats_path()).json(&body.to_string()),
+        ]);
+        let env = logged_in(&server);
+
+        let out = env.run(&["comments", "list", TICKET_ID]);
+        out.assert_success();
+        for comment in out.json()["comments"].as_array().unwrap() {
+            assert_eq!(comment.get("user"), Some(&Value::Null));
+        }
+        assert_eq!(server.requests().len(), 1);
+    }
+}
+
+#[test]
+fn comments_list_without_member_access_warns_once_and_keeps_the_user_ids() {
+    let server = MockServer::start(vec![
+        Route::new("GET", &chats_path()).json(&chats_body()),
+        commented_ticket(),
+        Route::new("GET", CORE_MEMBERS_PATH)
+            .status(403)
+            .json(r#"{"message":"forbidden"}"#),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["comments", "list", TICKET_ID]);
+    out.assert_success();
+    for comment in out.json()["comments"].as_array().unwrap() {
+        assert_eq!(comment.get("user"), comment.get("userId"));
+    }
+    let warning = "Could not fetch the members of team core";
+    assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.stderr);
+    assert_eq!(server.count("GET", CORE_MEMBERS_PATH), 1);
+}
+
+#[test]
+fn comments_add_names_the_author_for_a_uuid_and_for_a_number() {
+    let server = MockServer::start(vec![
+        Route::new("GET", BY_NUMBER_PATH).json(&json!({"id": TICKET_ID}).to_string()),
+        Route::new("POST", &chats_path())
+            .status(201)
+            .json(&chat("c1", json!("u-alice")).to_string()),
+        commented_ticket(),
+        core_members(),
+    ]);
+    let env = logged_in(&server);
+
+    let by_uuid = env.run(&["comments", "add", TICKET_ID, "-m", "hi"]);
+    by_uuid.assert_success();
+    assert_author_follows_the_id(&by_uuid.json()["comment"], "Alice");
+    assert_eq!(server.count("GET", &ticket_path()), 1);
+
+    let by_number = env.run(&[
+        "comments", "add", "7", "-t", "core", "-p", "web", "-m", "hi",
+    ]);
+    by_number.assert_success();
+    assert_author_follows_the_id(&by_number.json()["comment"], "Alice");
+    assert_eq!(server.count("GET", &ticket_path()), 1);
+    assert_eq!(server.count("GET", CORE_MEMBERS_PATH), 2);
+}
+
+#[test]
+fn comments_update_finds_the_team_through_the_ticket_of_the_comment() {
+    let server = MockServer::start(vec![
+        Route::new("PUT", CHAT_PATH).json(&chat("c1", json!("u-alice")).to_string()),
+        commented_ticket(),
+        core_members(),
+    ]);
+    let env = logged_in(&server);
+
+    let out = env.run(&["comments", "update", "c1", "-m", "hi"]);
+    out.assert_success();
+    assert_author_follows_the_id(&out.json()["comment"], "Alice");
+    assert_eq!(server.count("GET", &ticket_path()), 1);
+    assert_eq!(server.count("GET", CORE_MEMBERS_PATH), 1);
+}
+
+#[test]
+fn a_written_comment_is_reported_as_success_before_a_failed_author_lookup() {
+    let written = chat("c1", json!("u-alice")).to_string();
+    let forbidden = |path: &str| {
+        Route::new("GET", path)
+            .status(403)
+            .json(r#"{"message":"forbidden"}"#)
+    };
+    let failures = [
+        (
+            vec![forbidden(&ticket_path())],
+            "Could not determine the team of the commented ticket",
+        ),
+        (
+            vec![commented_ticket(), forbidden(CORE_MEMBERS_PATH)],
+            "Could not fetch the members of team core",
+        ),
+    ];
+    for (lookups, warning) in failures {
+        let mut routes = vec![
+            Route::new("POST", &chats_path()).status(201).json(&written),
+            Route::new("PUT", CHAT_PATH).json(&written),
+        ];
+        routes.extend(lookups);
+        let server = MockServer::start(routes);
+        let env = logged_in(&server);
+
+        for (command, target, success) in [
+            ("add", TICKET_ID, "Comment added"),
+            ("update", "c1", "Comment updated"),
+        ] {
+            let out = env.run(&["comments", command, target, "-m", "hi"]);
+            out.assert_success();
+            assert_author_follows_the_id(&out.json()["comment"], "u-alice");
+            assert_eq!(out.stderr.matches(warning).count(), 1, "{}", out.stderr);
+            assert!(
+                out.stderr.find(success).unwrap() < out.stderr.find(warning).unwrap(),
+                "{}",
+                out.stderr
+            );
+        }
+    }
+}
